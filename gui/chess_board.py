@@ -21,7 +21,6 @@ from PySide6.QtGui import (
 from PySide6.QtCore import (
     Qt,
     QRectF,
-    QPointF,
     QSize,
     Signal
 )
@@ -46,6 +45,14 @@ class ChessBoard(QWidget):
         # Estado de selección
         self.selected_square = None
         self.legal_moves = []
+
+        # Estado del arrastre
+        self.dragging = False
+        self.drag_square = None
+        self.drag_position = None
+        self.press_position = None
+
+        self.setMouseTracking(True)
 
         # Permitir que el tablero cambie de tamaño
         self.setMinimumSize(320, 320)
@@ -138,6 +145,7 @@ class ChessBoard(QWidget):
         self.draw_coordinates(painter)
         self.draw_pieces(painter)
         self.draw_legal_moves(painter)
+        self.draw_dragged_piece(painter)
 
     # Dibujar las 64 casillas
     def draw_squares(self, painter):
@@ -164,6 +172,10 @@ class ChessBoard(QWidget):
 
         for square in chess.SQUARES:
 
+            # Ocultar la pieza que estamos arrastrando
+            if self.dragging and square == self.drag_square:
+                continue
+
             piece = self.board.piece_at(square)
 
             if piece is None:
@@ -185,6 +197,40 @@ class ChessBoard(QWidget):
             )
 
             renderer.render(painter, rect)
+
+    # Dibujar la pieza que sigue al cursor
+    def draw_dragged_piece(self, painter):
+
+        if not self.dragging:
+            return
+
+        if self.drag_square is None:
+            return
+
+        if self.drag_position is None:
+            return
+
+        piece = self.board.piece_at(self.drag_square)
+
+        if piece is None:
+            return
+
+        color = "w" if piece.color else "b"
+
+        name = color + piece.symbol().upper()
+
+        renderer = self.piece_renderers[name]
+
+        size = self.square_size * 0.94
+
+        rect = QRectF(
+            self.drag_position.x() - size / 2,
+            self.drag_position.y() - size / 2,
+            size,
+            size
+        )
+
+        renderer.render(painter, rect)
 
     # Dibujar las coordenadas algebraicas
     def draw_coordinates(self, painter):
@@ -372,7 +418,7 @@ class ChessBoard(QWidget):
 
             if is_capture:
 
-                # Anillo alrededor de la pieza capturable
+                # Anillo para las capturas
                 pen = QPen(color)
 
                 pen.setWidthF(
@@ -406,7 +452,7 @@ class ChessBoard(QWidget):
 
         painter.restore()
 
-    # Convertir una posición del ratón en una casilla
+    # Convertir la posición del ratón en una casilla
     def position_to_square(self, position):
 
         rect = self.board_rect()
@@ -425,23 +471,31 @@ class ChessBoard(QWidget):
 
         return chess.square(col, 7 - row)
 
-    # Gestionar los clics del ratón
+    # Gestionar la pulsación del ratón
     def mousePressEvent(self, event):
+
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
 
         if self.controller.is_game_over():
             return
 
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
+        self.clear_drag()
 
         square = self.position_to_square(
             event.position()
         )
 
         if square is None:
+
+            self.selected_square = None
+            self.legal_moves = []
+
+            self.update()
+
             return
 
-        # Intentar ejecutar un movimiento
+        # Intentar un movimiento mediante dos clics
         if self.selected_square is not None:
 
             if self.move_piece(square):
@@ -452,19 +506,17 @@ class ChessBoard(QWidget):
         # Seleccionar una pieza propia
         if piece is not None and piece.color == self.board.turn:
 
-            # Deseleccionar pulsando otra vez
-            if self.selected_square == square:
+            self.selected_square = square
 
-                self.selected_square = None
-                self.legal_moves = []
+            self.legal_moves = (
+                self.controller.get_legal_moves(square)
+            )
 
-            else:
-
-                self.selected_square = square
-
-                self.legal_moves = (
-                    self.controller.get_legal_moves(square)
-                )
+            # Preparar un posible arrastre
+            self.drag_square = square
+            self.press_position = event.position()
+            self.drag_position = event.position()
+            self.dragging = False
 
         else:
 
@@ -472,6 +524,74 @@ class ChessBoard(QWidget):
             self.legal_moves = []
 
         self.update()
+
+    # Gestionar el movimiento del ratón
+    def mouseMoveEvent(self, event):
+
+        if self.drag_square is None:
+            return
+
+        if self.press_position is None:
+            return
+
+        if not (event.buttons() & Qt.MouseButton.LeftButton):
+            return
+
+        if not self.dragging:
+
+            distance = (
+                event.position() - self.press_position
+            ).manhattanLength()
+
+            # Diferenciar un clic de un arrastre
+            if distance < 5:
+                return
+
+            self.dragging = True
+
+            self.setCursor(
+                Qt.CursorShape.ClosedHandCursor
+            )
+
+        self.drag_position = event.position()
+
+        self.update()
+
+    # Gestionar la liberación del ratón
+    def mouseReleaseEvent(self, event):
+
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+
+        if self.dragging:
+
+            square = self.position_to_square(
+                event.position()
+            )
+
+            # Limpiar el arrastre antes de ejecutar la jugada
+            self.clear_drag()
+
+            if square is not None:
+
+                # Intentar realizar el movimiento
+                self.move_piece(square)
+
+        else:
+
+            self.clear_drag()
+
+        self.update()
+
+    # Limpiar el estado del arrastre
+    def clear_drag(self):
+
+        self.dragging = False
+        self.drag_square = None
+        self.drag_position = None
+        self.press_position = None
+
+        self.unsetCursor()
 
     # Solicitar la pieza de promoción
     def choose_promotion(self):
@@ -532,7 +652,7 @@ class ChessBoard(QWidget):
             else:
                 return False
 
-        # Ejecutar mediante el controlador
+        # Validar y ejecutar mediante el controlador
         if not self.controller.make_move(move):
             return False
 
@@ -573,6 +693,8 @@ class ChessBoard(QWidget):
 
         self.selected_square = None
         self.legal_moves = []
+
+        self.clear_drag()
 
         self.update()
 
