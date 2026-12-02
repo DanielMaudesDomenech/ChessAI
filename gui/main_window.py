@@ -5,7 +5,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QPushButton,
     QLabel,
-    QMessageBox
+    QMessageBox,
+    QFileDialog
 )
 
 from gui.chess_board import ChessBoard
@@ -33,17 +34,27 @@ class MainWindow(QMainWindow):
         side_panel = QWidget()
         side_layout = QVBoxLayout()
 
-        # Crear botones
+        # Botones de control de la partida
         self.new_game_button = QPushButton("New Game")
         self.undo_button = QPushButton("Undo")
         self.redo_button = QPushButton("Redo")
 
-        # Distribución horizontal de botones
+        # Botones de gestión de archivos
+        self.save_button = QPushButton("Save PGN")
+        self.load_button = QPushButton("Load PGN")
+
+        # Distribución horizontal de controles
         controls_layout = QHBoxLayout()
 
         controls_layout.addWidget(self.new_game_button)
         controls_layout.addWidget(self.undo_button)
         controls_layout.addWidget(self.redo_button)
+
+        # Distribución horizontal de archivos
+        file_layout = QHBoxLayout()
+
+        file_layout.addWidget(self.save_button)
+        file_layout.addWidget(self.load_button)
 
         # Indicador del turno actual
         self.status_label = QLabel()
@@ -53,6 +64,7 @@ class MainWindow(QMainWindow):
 
         # Añadir componentes al panel lateral
         side_layout.addLayout(controls_layout)
+        side_layout.addLayout(file_layout)
         side_layout.addWidget(self.status_label)
         side_layout.addWidget(self.history_panel, 1)
 
@@ -66,10 +78,14 @@ class MainWindow(QMainWindow):
 
         self.setCentralWidget(central_widget)
 
-        # Conectar botones con sus métodos
+        # Conectar botones de control
         self.new_game_button.clicked.connect(self.new_game)
         self.undo_button.clicked.connect(self.board.undo_move)
         self.redo_button.clicked.connect(self.board.redo_move)
+
+        # Conectar botones de archivos
+        self.save_button.clicked.connect(self.save_game)
+        self.load_button.clicked.connect(self.load_game)
 
         # Actualizar la interfaz cuando cambie la partida
         self.board.move_made.connect(self.update_history)
@@ -80,7 +96,10 @@ class MainWindow(QMainWindow):
     # Reiniciar la partida con confirmación
     def new_game(self):
 
-        if self.board.board.move_stack:
+        if (
+            self.board.board.move_stack
+            or self.board.controller.can_redo()
+        ):
 
             answer = QMessageBox.question(
                 self,
@@ -135,3 +154,81 @@ class MainWindow(QMainWindow):
                 status += " - Check"
 
         self.status_label.setText(status)
+
+    # Guardar la partida en un archivo PGN
+    def save_game(self):
+
+        filename, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save Game",
+            "game.pgn",
+            "PGN Files (*.pgn)"
+        )
+
+        # Comprobar si el usuario ha cancelado
+        if not filename:
+            return
+
+        # Añadir la extensión si es necesario
+        if not filename.lower().endswith(".pgn"):
+            filename += ".pgn"
+
+        try:
+
+            self.board.controller.save_game(filename)
+
+        except (OSError, ValueError) as error:
+
+            QMessageBox.critical(
+                self,
+                "Save Error",
+                str(error)
+            )
+
+    # Cargar una partida desde un archivo PGN
+    def load_game(self):
+
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Load Game",
+            "",
+            "PGN Files (*.pgn)"
+        )
+
+        # Comprobar si el usuario ha cancelado
+        if not filename:
+            return
+
+        # Solicitar confirmación antes de reemplazar la partida
+        if (
+            self.board.board.move_stack
+            or self.board.controller.can_redo()
+        ):
+
+            answer = QMessageBox.question(
+                self,
+                "Load Game",
+                "Replace the current game?",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        try:
+
+            # Cargar la partida mediante el controlador
+            self.board.controller.load_game(filename)
+
+            # Actualizar tablero, historial y controles
+            self.board.refresh_board()
+
+        except (OSError, ValueError) as error:
+
+            QMessageBox.critical(
+                self,
+                "Load Error",
+                str(error)
+            )

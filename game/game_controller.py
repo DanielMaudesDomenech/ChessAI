@@ -1,5 +1,5 @@
 import chess
-
+from game.pgn_manager import PGNManager
 
 class GameController:
 
@@ -104,3 +104,36 @@ class GameController:
     # Comprobar si podemos rehacer
     def can_redo(self):
         return bool(self.redo_stack)
+
+    # Guardar la partida actual
+    def save_game(self, filename):
+
+        PGNManager.save_game(self.board, filename)
+
+    # Cargar una partida guardada
+    def load_game(self, filename):
+
+        game = PGNManager.load_game(filename)
+
+        new_board = game.board()
+
+        if not new_board.is_valid():
+            raise ValueError("Invalid starting position.")
+
+        if game.headers.get("Variant", "Standard") != "Standard":
+            raise ValueError("Unsupported chess variant.")
+
+        for move in game.mainline_moves():
+
+            if move not in new_board.legal_moves:
+                raise ValueError("Illegal move in PGN file.")
+
+            new_board.push(move)
+
+        # Conservar la referencia al tablero original
+        self.board.set_fen(game.board().fen())
+
+        for move in new_board.move_stack:
+            self.board.push(move)
+
+        self.redo_stack.clear()
