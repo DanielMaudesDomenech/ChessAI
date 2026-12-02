@@ -3,7 +3,7 @@ import chess
 from PySide6.QtWidgets import QWidget
 from PySide6.QtGui import QPainter, QColor, QFont
 from PySide6.QtCore import Qt, QRect
-
+from PySide6.QtGui import QPainter, QColor, QFont, QBrush
 
 class ChessBoard(QWidget):
 
@@ -13,6 +13,7 @@ class ChessBoard(QWidget):
         # Estado lógico de la partida
         self.board = chess.Board()
         self.selected_square = None
+        self.legal_moves = []
 
         # Dimensiones del tablero
         self.square_size = 80
@@ -43,6 +44,7 @@ class ChessBoard(QWidget):
 
         self.draw_squares(painter)
         self.draw_selection(painter)
+        self.draw_legal_moves(painter)
         self.draw_pieces(painter)
 
     # Dibujar las 64 casillas del tablero
@@ -128,11 +130,17 @@ class ChessBoard(QWidget):
         piece = self.board.piece_at(square)
 
         if piece is not None and piece.color == self.board.turn:
+
             self.selected_square = square
+            self.legal_moves = self.get_legal_moves(square)
+
         else:
+
             self.selected_square = None
+            self.legal_moves = []
 
         self.update()
+
 
 
     def draw_selection(self, painter):
@@ -152,4 +160,41 @@ class ChessBoard(QWidget):
         )
 
 
+    def get_legal_moves(self, square):
+
+        moves = []
+
+        for move in self.board.legal_moves:
+            if move.from_square == square:
+                moves.append(move)
+
+        return moves
+
+
+    def draw_legal_moves(self, painter):
+
+        painter.setBrush(QBrush(QColor(0, 0, 0, 80)))
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        radius = self.square_size // 6
+
+        for move in self.legal_moves:
+
+            square = move.to_square
+
+            col = chess.square_file(square)
+            row = 7 - chess.square_rank(square)
+
+            x = col * self.square_size
+            y = row * self.square_size
+
+            center_x = x + self.square_size // 2
+            center_y = y + self.square_size // 2
+
+            painter.drawEllipse(
+                center_x - radius,
+                center_y - radius,
+                radius * 2,
+                radius * 2
+            )
 
