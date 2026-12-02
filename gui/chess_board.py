@@ -1,8 +1,11 @@
 import chess
 
+from pathlib import Path
+
 from PySide6.QtWidgets import QWidget, QInputDialog, QMessageBox
-from PySide6.QtGui import QPainter, QColor, QFont, QBrush
-from PySide6.QtCore import Qt, QRect, Signal
+from PySide6.QtGui import QPainter, QColor, QBrush
+from PySide6.QtCore import Qt, QRectF, Signal
+from PySide6.QtSvg import QSvgRenderer
 
 from game.game_controller import GameController
 
@@ -31,18 +34,41 @@ class ChessBoard(QWidget):
             8 * self.square_size
         )
 
-        # Representación gráfica de las piezas
-        self.piece_symbols = {
-            "K": "♔", "Q": "♕", "R": "♖",
-            "B": "♗", "N": "♘", "P": "♙",
-            "k": "♚", "q": "♛", "r": "♜",
-            "b": "♝", "n": "♞", "p": "♟"
-        }
+        # Cargar las imágenes SVG de las piezas
+        self.piece_renderers = {}
+        self.load_pieces()
+
+    # Cargar las doce piezas SVG
+    def load_pieces(self):
+
+        project_path = Path(__file__).resolve().parent.parent
+
+        pieces_path = project_path / "assets" / "pieces"
+
+        for color in ["w", "b"]:
+
+            for piece in ["K", "Q", "R", "B", "N", "P"]:
+
+                name = color + piece
+
+                filename = pieces_path / f"{name}.svg"
+
+                renderer = QSvgRenderer(str(filename))
+
+                if not renderer.isValid():
+                    raise RuntimeError(f"Cannot load {filename}")
+
+                self.piece_renderers[name] = renderer
 
     # Coordinar las capas de dibujo
     def paintEvent(self, event):
 
         painter = QPainter(self)
+
+        # Suavizar los bordes de los elementos gráficos
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
 
         self.draw_squares(painter)
         self.draw_last_move(painter)
@@ -70,37 +96,37 @@ class ChessBoard(QWidget):
                     color
                 )
 
-    # Dibujar las piezas
+    # Dibujar las piezas mediante imágenes SVG
     def draw_pieces(self, painter):
 
-        font = QFont("DejaVu Sans")
-        font.setPixelSize(int(self.square_size * 0.75))
+        margin = self.square_size * 0.03
 
-        painter.setFont(font)
-        painter.setPen(QColor("#202020"))
+        piece_size = self.square_size - 2 * margin
 
         for row in range(8):
             for col in range(8):
 
                 square = chess.square(col, 7 - row)
+
                 piece = self.board.piece_at(square)
 
-                if piece is not None:
+                if piece is None:
+                    continue
 
-                    symbol = self.piece_symbols[piece.symbol()]
+                color = "w" if piece.color else "b"
 
-                    rect = QRect(
-                        col * self.square_size,
-                        row * self.square_size,
-                        self.square_size,
-                        self.square_size
-                    )
+                name = color + piece.symbol().upper()
 
-                    painter.drawText(
-                        rect,
-                        Qt.AlignmentFlag.AlignCenter,
-                        symbol
-                    )
+                renderer = self.piece_renderers[name]
+
+                rect = QRectF(
+                    col * self.square_size + margin,
+                    row * self.square_size + margin,
+                    piece_size,
+                    piece_size
+                )
+
+                renderer.render(painter, rect)
 
     # Resaltar la casilla seleccionada
     def draw_selection(self, painter):
@@ -151,7 +177,7 @@ class ChessBoard(QWidget):
 
         radius = self.square_size // 6
 
-        # Evitar destinos duplicados
+        # Evitar destinos duplicados durante la promoción
         destinations = {
             move.to_square for move in self.legal_moves
         }
@@ -221,6 +247,7 @@ class ChessBoard(QWidget):
         col = int(x // self.square_size)
         row = int(y // self.square_size)
 
+        # Comprobar los límites del tablero
         if not (0 <= row < 8 and 0 <= col < 8):
             return
 
@@ -238,7 +265,10 @@ class ChessBoard(QWidget):
         if piece is not None and piece.color == self.board.turn:
 
             self.selected_square = square
-            self.legal_moves = self.controller.get_legal_moves(square)
+
+            self.legal_moves = (
+                self.controller.get_legal_moves(square)
+            )
 
         else:
 
