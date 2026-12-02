@@ -30,12 +30,13 @@ class ChessBoard(QWidget):
     # Coordinar las capas de dibujo
     def paintEvent(self, event):
         painter = QPainter(self)
+
         self.draw_squares(painter)
+        self.draw_last_move(painter)
         self.draw_selection(painter)
         self.draw_check(painter)
         self.draw_legal_moves(painter)
         self.draw_pieces(painter)
-        painter.end()
 
     # Dibujar las 64 casillas
     def draw_squares(self, painter):
@@ -239,3 +240,29 @@ class ChessBoard(QWidget):
 
         reason = outcome.termination.name.replace("_", " ").title()
         QMessageBox.information(self, "Game Over", f"{result}\n{reason}")
+
+    def draw_last_move(self, painter):
+
+        if not self.board.move_stack:
+            return
+
+        last_move = self.board.peek()
+
+        squares = [
+            last_move.from_square,
+            last_move.to_square
+        ]
+
+        for square in squares:
+
+            col = chess.square_file(square)
+            row = 7 - chess.square_rank(square)
+
+            painter.fillRect(
+                col * self.square_size,
+                row * self.square_size,
+                self.square_size,
+                self.square_size,
+                QColor(155, 199, 70, 130)
+            )
+
