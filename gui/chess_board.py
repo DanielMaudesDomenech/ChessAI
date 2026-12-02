@@ -4,6 +4,8 @@ from PySide6.QtWidgets import QWidget, QInputDialog, QMessageBox
 from PySide6.QtGui import QPainter, QColor, QFont, QBrush
 from PySide6.QtCore import Qt, QRect
 
+from game.game_controller import GameController
+
 
 class ChessBoard(QWidget):
 
@@ -11,13 +13,19 @@ class ChessBoard(QWidget):
         super().__init__()
 
         # Estado lógico de la partida
-        self.board = chess.Board()
+        self.controller = GameController()
+        self.board = self.controller.board
+
+        # Estado de selección
         self.selected_square = None
         self.legal_moves = []
 
         # Dimensiones del tablero
         self.square_size = 80
-        self.setFixedSize(8 * self.square_size, 8 * self.square_size)
+        self.setFixedSize(
+            8 * self.square_size,
+            8 * self.square_size
+        )
 
         # Representación gráfica de las piezas
         self.piece_symbols = {
@@ -40,8 +48,10 @@ class ChessBoard(QWidget):
 
     # Dibujar las 64 casillas
     def draw_squares(self, painter):
+
         for row in range(8):
             for col in range(8):
+
                 if (row + col) % 2 == 0:
                     color = QColor("#F0D9B5")
                 else:
@@ -57,33 +67,45 @@ class ChessBoard(QWidget):
 
     # Dibujar las piezas según el estado lógico
     def draw_pieces(self, painter):
+
         font = QFont("DejaVu Sans")
         font.setPixelSize(int(self.square_size * 0.75))
+
         painter.setFont(font)
         painter.setPen(QColor("#202020"))
 
         for row in range(8):
             for col in range(8):
+
                 square = chess.square(col, 7 - row)
                 piece = self.board.piece_at(square)
 
                 if piece is not None:
+
                     symbol = self.piece_symbols[piece.symbol()]
+
                     rect = QRect(
                         col * self.square_size,
                         row * self.square_size,
                         self.square_size,
                         self.square_size
                     )
-                    painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, symbol)
+
+                    painter.drawText(
+                        rect,
+                        Qt.AlignmentFlag.AlignCenter,
+                        symbol
+                    )
 
     # Resaltar la casilla seleccionada
     def draw_selection(self, painter):
+
         if self.selected_square is None:
             return
 
         col = chess.square_file(self.selected_square)
         row = 7 - chess.square_rank(self.selected_square)
+
         painter.fillRect(
             col * self.square_size,
             row * self.square_size,
@@ -94,15 +116,18 @@ class ChessBoard(QWidget):
 
     # Resaltar al rey cuando está en jaque
     def draw_check(self, painter):
+
         if not self.board.is_check():
             return
 
         king_square = self.board.king(self.board.turn)
+
         if king_square is None:
             return
 
         col = chess.square_file(king_square)
         row = 7 - chess.square_rank(king_square)
+
         painter.fillRect(
             col * self.square_size,
             row * self.square_size,
@@ -111,136 +136,46 @@ class ChessBoard(QWidget):
             QColor("#D9534F")
         )
 
-    # Obtener los movimientos legales de una pieza
-    def get_legal_moves(self, square):
-        moves = []
-        for move in self.board.legal_moves:
-            if move.from_square == square:
-                moves.append(move)
-        return moves
-
     # Dibujar los destinos legales
     def draw_legal_moves(self, painter):
+
         painter.save()
+
         painter.setBrush(QBrush(QColor(0, 0, 0, 80)))
         painter.setPen(Qt.PenStyle.NoPen)
+
         radius = self.square_size // 6
 
-        # Una promoción tiene cuatro movimientos, pero un único destino.
-        destinations = {move.to_square for move in self.legal_moves}
+        # Evitar destinos duplicados durante la promoción
+        destinations = {
+            move.to_square for move in self.legal_moves
+        }
+
         for square in destinations:
+
             col = chess.square_file(square)
             row = 7 - chess.square_rank(square)
-            center_x = col * self.square_size + self.square_size // 2
-            center_y = row * self.square_size + self.square_size // 2
+
+            center_x = (
+                col * self.square_size
+                + self.square_size // 2
+            )
+
+            center_y = (
+                row * self.square_size
+                + self.square_size // 2
+            )
+
             painter.drawEllipse(
                 center_x - radius,
                 center_y - radius,
                 radius * 2,
                 radius * 2
             )
+
         painter.restore()
 
-    # Gestionar los clics del ratón
-    def mousePressEvent(self, event):
-        if self.board.is_game_over():
-            return
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-
-        x = event.position().x()
-        y = event.position().y()
-        col = int(x // self.square_size)
-        row = int(y // self.square_size)
-
-        if not (0 <= row < 8 and 0 <= col < 8):
-            return
-
-        square = chess.square(col, 7 - row)
-
-        # Intentar mover la pieza seleccionada
-        if self.selected_square is not None:
-            if self.move_piece(square):
-                return
-
-        piece = self.board.piece_at(square)
-        if piece is not None and piece.color == self.board.turn:
-            self.selected_square = square
-            self.legal_moves = self.get_legal_moves(square)
-        else:
-            self.selected_square = None
-            self.legal_moves = []
-
-        self.update()
-
-    # Solicitar la pieza de promoción
-    def choose_promotion(self):
-        options = {
-            "Queen": chess.QUEEN,
-            "Rook": chess.ROOK,
-            "Bishop": chess.BISHOP,
-            "Knight": chess.KNIGHT
-        }
-        choice, accepted = QInputDialog.getItem(
-            self, "Pawn Promotion", "Choose a piece:",
-            list(options.keys()), 0, False
-        )
-        if accepted:
-            return options[choice]
-        return None
-
-    # Ejecutar un movimiento legal
-    def move_piece(self, square):
-        if self.board.is_game_over():
-            return False
-
-        possible_moves = []
-        for move in self.legal_moves:
-            if move.to_square == square:
-                possible_moves.append(move)
-
-        if len(possible_moves) == 0:
-            return False
-
-        move = possible_moves[0]
-        if move.promotion is not None:
-            promotion = self.choose_promotion()
-            if promotion is None:
-                return False
-
-            for candidate in possible_moves:
-                if candidate.promotion == promotion:
-                    move = candidate
-                    break
-            else:
-                return False
-
-        if move not in self.board.legal_moves:
-            return False
-
-        self.board.push(move)
-        self.selected_square = None
-        self.legal_moves = []
-        self.update()
-        self.check_game_over()
-        return True
-
-    # Detectar y comunicar el final de la partida
-    def check_game_over(self):
-        outcome = self.board.outcome()
-        if outcome is None:
-            return
-
-        if outcome.winner == chess.WHITE:
-            result = "White wins!"
-        elif outcome.winner == chess.BLACK:
-            result = "Black wins!"
-        else:
-            result = "Draw!"
-
-        reason = outcome.termination.name.replace("_", " ").title()
-        QMessageBox.information(self, "Game Over", f"{result}\n{reason}")
-
+    # Resaltar el último movimiento realizado
     def draw_last_move(self, painter):
 
         if not self.board.move_stack:
@@ -266,3 +201,152 @@ class ChessBoard(QWidget):
                 QColor(155, 199, 70, 130)
             )
 
+    # Gestionar los clics del ratón
+    def mousePressEvent(self, event):
+
+        # Bloquear el tablero si ha terminado la partida
+        if self.controller.is_game_over():
+            return
+
+        # Aceptar únicamente el botón izquierdo
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+
+        x = event.position().x()
+        y = event.position().y()
+
+        col = int(x // self.square_size)
+        row = int(y // self.square_size)
+
+        # Comprobar los límites del tablero
+        if not (0 <= row < 8 and 0 <= col < 8):
+            return
+
+        square = chess.square(col, 7 - row)
+
+        # Intentar mover la pieza seleccionada
+        if self.selected_square is not None:
+
+            if self.move_piece(square):
+                return
+
+        # Obtener la pieza pulsada
+        piece = self.board.piece_at(square)
+
+        # Seleccionar una pieza del jugador actual
+        if piece is not None and piece.color == self.board.turn:
+
+            self.selected_square = square
+
+            self.legal_moves = (
+                self.controller.get_legal_moves(square)
+            )
+
+        else:
+
+            self.selected_square = None
+            self.legal_moves = []
+
+        self.update()
+
+    # Solicitar la pieza de promoción
+    def choose_promotion(self):
+
+        options = {
+            "Queen": chess.QUEEN,
+            "Rook": chess.ROOK,
+            "Bishop": chess.BISHOP,
+            "Knight": chess.KNIGHT
+        }
+
+        choice, accepted = QInputDialog.getItem(
+            self,
+            "Pawn Promotion",
+            "Choose a piece:",
+            list(options.keys()),
+            0,
+            False
+        )
+
+        if accepted:
+            return options[choice]
+
+        return None
+
+    # Gestionar un intento de movimiento
+    def move_piece(self, square):
+
+        if self.controller.is_game_over():
+            return False
+
+        possible_moves = []
+
+        # Buscar movimientos hacia el destino seleccionado
+        for move in self.legal_moves:
+
+            if move.to_square == square:
+                possible_moves.append(move)
+
+        if len(possible_moves) == 0:
+            return False
+
+        move = possible_moves[0]
+
+        # Gestionar la promoción
+        if move.promotion is not None:
+
+            promotion = self.choose_promotion()
+
+            if promotion is None:
+                return False
+
+            for candidate in possible_moves:
+
+                if candidate.promotion == promotion:
+                    move = candidate
+                    break
+
+            else:
+                return False
+
+        # El controlador valida y ejecuta el movimiento
+        if not self.controller.make_move(move):
+            return False
+
+        # Limpiar el estado de selección
+        self.selected_square = None
+        self.legal_moves = []
+
+        # Actualizar la interfaz
+        self.update()
+
+        # Comprobar si ha terminado la partida
+        self.check_game_over()
+
+        return True
+
+    # Comunicar el final de la partida
+    def check_game_over(self):
+
+        outcome = self.controller.get_outcome()
+
+        if outcome is None:
+            return
+
+        if outcome.winner == chess.WHITE:
+            result = "White wins!"
+
+        elif outcome.winner == chess.BLACK:
+            result = "Black wins!"
+
+        else:
+            result = "Draw!"
+
+        reason = outcome.termination.name
+        reason = reason.replace("_", " ").title()
+
+        QMessageBox.information(
+            self,
+            "Game Over",
+            f"{result}\n{reason}"
+        )
