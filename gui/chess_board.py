@@ -127,8 +127,16 @@ class ChessBoard(QWidget):
 
         square = chess.square(col, 7 - row)
 
+        # Intentar mover la pieza seleccionada
+        if self.selected_square is not None:
+
+            if self.move_piece(square):
+                return
+
+        # Obtener la pieza pulsada
         piece = self.board.piece_at(square)
 
+        # Seleccionar una pieza del jugador actual
         if piece is not None and piece.color == self.board.turn:
 
             self.selected_square = square
@@ -140,6 +148,7 @@ class ChessBoard(QWidget):
             self.legal_moves = []
 
         self.update()
+
 
 
 
@@ -198,3 +207,19 @@ class ChessBoard(QWidget):
                 radius * 2
             )
 
+    def move_piece(self, square):
+
+        for move in self.legal_moves:
+
+            if move.to_square == square:
+
+                self.board.push(move)
+
+                self.selected_square = None
+                self.legal_moves = []
+
+                self.update()
+
+                return True
+
+        return False
