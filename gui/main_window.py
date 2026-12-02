@@ -9,8 +9,11 @@ from PySide6.QtWidgets import (
     QFileDialog
 )
 
+from PySide6.QtCore import Qt
+
 from gui.chess_board import ChessBoard
 from gui.history_panel import HistoryPanel
+from gui.theme import Theme
 
 
 class MainWindow(QMainWindow):
@@ -19,81 +22,162 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("ChessAI")
-        self.resize(1200, 800)
+
+        self.resize(1280, 900)
+
+        self.setMinimumSize(720, 500)
+
+        # Aplicar tema visual
+        self.setStyleSheet(Theme.STYLESHEET)
 
         # Contenedor principal
         central_widget = QWidget()
 
-        # Distribución horizontal principal
         main_layout = QHBoxLayout()
+
+        main_layout.setContentsMargins(
+            18, 18, 18, 18
+        )
+
+        main_layout.setSpacing(18)
 
         # Tablero de ajedrez
         self.board = ChessBoard()
 
         # Panel lateral
         side_panel = QWidget()
+
+        side_panel.setObjectName("sidePanel")
+
+        side_panel.setMinimumWidth(260)
+        side_panel.setMaximumWidth(320)
+
         side_layout = QVBoxLayout()
 
-        # Botones de control de la partida
-        self.new_game_button = QPushButton("New Game")
-        self.undo_button = QPushButton("Undo")
-        self.redo_button = QPushButton("Redo")
+        side_layout.setContentsMargins(
+            16, 16, 16, 16
+        )
 
-        # Botones de gestión de archivos
+        side_layout.setSpacing(12)
+
+        # Título de la aplicación
+        app_title = QLabel("ChessAI")
+        app_title.setObjectName("appTitle")
+
+        subtitle = QLabel("CHESS ANALYSIS PLATFORM")
+        subtitle.setObjectName("subtitle")
+
+        # Indicador del estado de la partida
+        self.status_label = QLabel()
+
+        self.status_label.setObjectName("statusLabel")
+
+        self.status_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+
+        self.status_label.setWordWrap(True)
+
+        # Botón principal
+        self.new_game_button = QPushButton("New Game")
+
+        self.new_game_button.setObjectName(
+            "primaryButton"
+        )
+
+        # Botones de archivos
         self.save_button = QPushButton("Save PGN")
         self.load_button = QPushButton("Load PGN")
 
-        # Distribución horizontal de controles
-        controls_layout = QHBoxLayout()
-
-        controls_layout.addWidget(self.new_game_button)
-        controls_layout.addWidget(self.undo_button)
-        controls_layout.addWidget(self.redo_button)
-
-        # Distribución horizontal de archivos
         file_layout = QHBoxLayout()
 
         file_layout.addWidget(self.save_button)
         file_layout.addWidget(self.load_button)
 
-        # Indicador del turno actual
-        self.status_label = QLabel()
-
-        # Historial de movimientos
+        # Historial
         self.history_panel = HistoryPanel()
 
+        # Botones de navegación
+        self.undo_button = QPushButton("Undo")
+        self.redo_button = QPushButton("Redo")
+
+        self.undo_button.setToolTip(
+            "Undo the last move"
+        )
+
+        self.redo_button.setToolTip(
+            "Restore the last undone move"
+        )
+
+        navigation_layout = QHBoxLayout()
+
+        navigation_layout.addWidget(self.undo_button)
+        navigation_layout.addWidget(self.redo_button)
+
         # Añadir componentes al panel lateral
-        side_layout.addLayout(controls_layout)
-        side_layout.addLayout(file_layout)
+        side_layout.addWidget(app_title)
+        side_layout.addWidget(subtitle)
+
+        side_layout.addSpacing(8)
+
         side_layout.addWidget(self.status_label)
+
+        side_layout.addWidget(self.new_game_button)
+        side_layout.addLayout(file_layout)
+
+        side_layout.addSpacing(8)
+
         side_layout.addWidget(self.history_panel, 1)
+
+        side_layout.addLayout(navigation_layout)
 
         side_panel.setLayout(side_layout)
 
-        # Añadir tablero y panel lateral
-        main_layout.addWidget(self.board)
-        main_layout.addWidget(side_panel, 1)
+        # El tablero ocupa todo el espacio posible
+        main_layout.addWidget(self.board, 1)
+
+        main_layout.addWidget(side_panel)
 
         central_widget.setLayout(main_layout)
 
         self.setCentralWidget(central_widget)
 
-        # Conectar botones de control
-        self.new_game_button.clicked.connect(self.new_game)
-        self.undo_button.clicked.connect(self.board.undo_move)
-        self.redo_button.clicked.connect(self.board.redo_move)
+        # Conectar botones
+        self.new_game_button.clicked.connect(
+            self.new_game
+        )
 
-        # Conectar botones de archivos
-        self.save_button.clicked.connect(self.save_game)
-        self.load_button.clicked.connect(self.load_game)
+        self.undo_button.clicked.connect(
+            self.board.undo_move
+        )
 
-        # Actualizar la interfaz cuando cambie la partida
-        self.board.move_made.connect(self.update_history)
+        self.redo_button.clicked.connect(
+            self.board.redo_move
+        )
 
-        # Configurar el estado inicial
+        self.save_button.clicked.connect(
+            self.save_game
+        )
+
+        self.load_button.clicked.connect(
+            self.load_game
+        )
+
+        # Atajos de teclado
+        self.undo_button.setShortcut("Ctrl+Z")
+        self.redo_button.setShortcut("Ctrl+Shift+Z")
+
+        self.save_button.setShortcut("Ctrl+S")
+        self.load_button.setShortcut("Ctrl+O")
+
+        # Actualizar cuando cambie la partida
+        self.board.move_made.connect(
+            self.update_history
+        )
+
         self.update_history()
 
-    # Reiniciar la partida con confirmación
+    # Reiniciar la partida
     def new_game(self):
 
         if (
@@ -115,20 +199,25 @@ class MainWindow(QMainWindow):
 
         self.board.reset_game()
 
-    # Actualizar historial y controles
+    # Actualizar historial y estado
     def update_history(self):
 
         controller = self.board.controller
 
-        # Obtener y mostrar el historial
         moves = controller.get_move_history()
+
         self.history_panel.update_history(moves)
 
-        # Activar o desactivar los botones
-        self.undo_button.setEnabled(controller.can_undo())
-        self.redo_button.setEnabled(controller.can_redo())
+        # Actualizar botones
+        self.undo_button.setEnabled(
+            controller.can_undo()
+        )
 
-        # Actualizar el estado de la partida
+        self.redo_button.setEnabled(
+            controller.can_redo()
+        )
+
+        # Estado de la partida
         outcome = controller.get_outcome()
 
         if outcome is not None:
@@ -155,7 +244,20 @@ class MainWindow(QMainWindow):
 
         self.status_label.setText(status)
 
-    # Guardar la partida en un archivo PGN
+        # Cambiar el indicador de color si hay jaque
+        if controller.board.is_check():
+
+            self.status_label.setStyleSheet(
+                f"color: {Theme.CHECK};"
+            )
+
+        else:
+
+            self.status_label.setStyleSheet(
+                f"color: {Theme.ACCENT};"
+            )
+
+    # Guardar partida PGN
     def save_game(self):
 
         filename, _ = QFileDialog.getSaveFileName(
@@ -165,11 +267,9 @@ class MainWindow(QMainWindow):
             "PGN Files (*.pgn)"
         )
 
-        # Comprobar si el usuario ha cancelado
         if not filename:
             return
 
-        # Añadir la extensión si es necesario
         if not filename.lower().endswith(".pgn"):
             filename += ".pgn"
 
@@ -185,7 +285,7 @@ class MainWindow(QMainWindow):
                 str(error)
             )
 
-    # Cargar una partida desde un archivo PGN
+    # Cargar partida PGN
     def load_game(self):
 
         filename, _ = QFileDialog.getOpenFileName(
@@ -195,11 +295,9 @@ class MainWindow(QMainWindow):
             "PGN Files (*.pgn)"
         )
 
-        # Comprobar si el usuario ha cancelado
         if not filename:
             return
 
-        # Solicitar confirmación antes de reemplazar la partida
         if (
             self.board.board.move_stack
             or self.board.controller.can_redo()
@@ -219,10 +317,8 @@ class MainWindow(QMainWindow):
 
         try:
 
-            # Cargar la partida mediante el controlador
             self.board.controller.load_game(filename)
 
-            # Actualizar tablero, historial y controles
             self.board.refresh_board()
 
         except (OSError, ValueError) as error:
