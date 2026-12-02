@@ -1,4 +1,15 @@
-from PySide6.QtWidgets import QMainWindow
+from PySide6.QtWidgets import (
+    QMainWindow,
+    QWidget,
+    QHBoxLayout,
+    QVBoxLayout,
+    QPushButton,
+    QLabel,
+    QMessageBox
+)
+
+from gui.chess_board import ChessBoard
+from gui.history_panel import HistoryPanel
 
 
 class MainWindow(QMainWindow):
@@ -8,3 +19,119 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("ChessAI")
         self.resize(1200, 800)
+
+        # Contenedor principal
+        central_widget = QWidget()
+
+        # Distribución horizontal principal
+        main_layout = QHBoxLayout()
+
+        # Tablero de ajedrez
+        self.board = ChessBoard()
+
+        # Panel lateral
+        side_panel = QWidget()
+        side_layout = QVBoxLayout()
+
+        # Crear botones
+        self.new_game_button = QPushButton("New Game")
+        self.undo_button = QPushButton("Undo")
+        self.redo_button = QPushButton("Redo")
+
+        # Distribución horizontal de botones
+        controls_layout = QHBoxLayout()
+
+        controls_layout.addWidget(self.new_game_button)
+        controls_layout.addWidget(self.undo_button)
+        controls_layout.addWidget(self.redo_button)
+
+        # Indicador del turno actual
+        self.status_label = QLabel()
+
+        # Historial de movimientos
+        self.history_panel = HistoryPanel()
+
+        # Añadir componentes al panel lateral
+        side_layout.addLayout(controls_layout)
+        side_layout.addWidget(self.status_label)
+        side_layout.addWidget(self.history_panel, 1)
+
+        side_panel.setLayout(side_layout)
+
+        # Añadir tablero y panel lateral
+        main_layout.addWidget(self.board)
+        main_layout.addWidget(side_panel, 1)
+
+        central_widget.setLayout(main_layout)
+
+        self.setCentralWidget(central_widget)
+
+        # Conectar botones con sus métodos
+        self.new_game_button.clicked.connect(self.new_game)
+        self.undo_button.clicked.connect(self.board.undo_move)
+        self.redo_button.clicked.connect(self.board.redo_move)
+
+        # Actualizar la interfaz cuando cambie la partida
+        self.board.move_made.connect(self.update_history)
+
+        # Configurar el estado inicial
+        self.update_history()
+
+    # Reiniciar la partida con confirmación
+    def new_game(self):
+
+        if self.board.board.move_stack:
+
+            answer = QMessageBox.question(
+                self,
+                "New Game",
+                "Do you want to start a new game?",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+
+        self.board.reset_game()
+
+    # Actualizar historial y controles
+    def update_history(self):
+
+        controller = self.board.controller
+
+        # Obtener y mostrar el historial
+        moves = controller.get_move_history()
+        self.history_panel.update_history(moves)
+
+        # Activar o desactivar los botones
+        self.undo_button.setEnabled(controller.can_undo())
+        self.redo_button.setEnabled(controller.can_redo())
+
+        # Actualizar el estado de la partida
+        outcome = controller.get_outcome()
+
+        if outcome is not None:
+
+            if outcome.winner is None:
+                status = "Draw"
+
+            elif outcome.winner:
+                status = "White wins!"
+
+            else:
+                status = "Black wins!"
+
+        else:
+
+            if controller.board.turn:
+                status = "White to move"
+
+            else:
+                status = "Black to move"
+
+            if controller.board.is_check():
+                status += " - Check"
+
+        self.status_label.setText(status)

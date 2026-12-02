@@ -2,12 +2,15 @@ import chess
 
 from PySide6.QtWidgets import QWidget, QInputDialog, QMessageBox
 from PySide6.QtGui import QPainter, QColor, QFont, QBrush
-from PySide6.QtCore import Qt, QRect
+from PySide6.QtCore import Qt, QRect, Signal
 
 from game.game_controller import GameController
 
 
 class ChessBoard(QWidget):
+
+    # Señal para notificar cambios en la partida
+    move_made = Signal()
 
     def __init__(self):
         super().__init__()
@@ -22,6 +25,7 @@ class ChessBoard(QWidget):
 
         # Dimensiones del tablero
         self.square_size = 80
+
         self.setFixedSize(
             8 * self.square_size,
             8 * self.square_size
@@ -37,6 +41,7 @@ class ChessBoard(QWidget):
 
     # Coordinar las capas de dibujo
     def paintEvent(self, event):
+
         painter = QPainter(self)
 
         self.draw_squares(painter)
@@ -65,7 +70,7 @@ class ChessBoard(QWidget):
                     color
                 )
 
-    # Dibujar las piezas según el estado lógico
+    # Dibujar las piezas
     def draw_pieces(self, painter):
 
         font = QFont("DejaVu Sans")
@@ -146,7 +151,7 @@ class ChessBoard(QWidget):
 
         radius = self.square_size // 6
 
-        # Evitar destinos duplicados durante la promoción
+        # Evitar destinos duplicados
         destinations = {
             move.to_square for move in self.legal_moves
         }
@@ -175,7 +180,7 @@ class ChessBoard(QWidget):
 
         painter.restore()
 
-    # Resaltar el último movimiento realizado
+    # Resaltar el último movimiento
     def draw_last_move(self, painter):
 
         if not self.board.move_stack:
@@ -204,11 +209,9 @@ class ChessBoard(QWidget):
     # Gestionar los clics del ratón
     def mousePressEvent(self, event):
 
-        # Bloquear el tablero si ha terminado la partida
         if self.controller.is_game_over():
             return
 
-        # Aceptar únicamente el botón izquierdo
         if event.button() != Qt.MouseButton.LeftButton:
             return
 
@@ -218,7 +221,6 @@ class ChessBoard(QWidget):
         col = int(x // self.square_size)
         row = int(y // self.square_size)
 
-        # Comprobar los límites del tablero
         if not (0 <= row < 8 and 0 <= col < 8):
             return
 
@@ -230,17 +232,13 @@ class ChessBoard(QWidget):
             if self.move_piece(square):
                 return
 
-        # Obtener la pieza pulsada
         piece = self.board.piece_at(square)
 
         # Seleccionar una pieza del jugador actual
         if piece is not None and piece.color == self.board.turn:
 
             self.selected_square = square
-
-            self.legal_moves = (
-                self.controller.get_legal_moves(square)
-            )
+            self.legal_moves = self.controller.get_legal_moves(square)
 
         else:
 
@@ -281,7 +279,6 @@ class ChessBoard(QWidget):
 
         possible_moves = []
 
-        # Buscar movimientos hacia el destino seleccionado
         for move in self.legal_moves:
 
             if move.to_square == square:
@@ -309,18 +306,12 @@ class ChessBoard(QWidget):
             else:
                 return False
 
-        # El controlador valida y ejecuta el movimiento
+        # Validar y ejecutar mediante el controlador
         if not self.controller.make_move(move):
             return False
 
-        # Limpiar el estado de selección
-        self.selected_square = None
-        self.legal_moves = []
+        self.refresh_board()
 
-        # Actualizar la interfaz
-        self.update()
-
-        # Comprobar si ha terminado la partida
         self.check_game_over()
 
         return True
@@ -350,3 +341,37 @@ class ChessBoard(QWidget):
             "Game Over",
             f"{result}\n{reason}"
         )
+
+    # Limpiar la selección y actualizar la interfaz
+    def refresh_board(self):
+
+        self.selected_square = None
+        self.legal_moves = []
+
+        self.update()
+
+        # Avisar a la ventana principal
+        self.move_made.emit()
+
+    # Reiniciar la partida
+    def reset_game(self):
+
+        self.controller.reset_game()
+
+        self.refresh_board()
+
+    # Deshacer una jugada
+    def undo_move(self):
+
+        if self.controller.undo_move():
+
+            self.refresh_board()
+
+    # Rehacer una jugada
+    def redo_move(self):
+
+        if self.controller.redo_move():
+
+            self.refresh_board()
+
+            self.check_game_over()
