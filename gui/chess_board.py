@@ -12,6 +12,7 @@ class ChessBoard(QWidget):
 
         # Estado lógico de la partida
         self.board = chess.Board()
+        self.selected_square = None
 
         # Dimensiones del tablero
         self.square_size = 80
@@ -41,6 +42,7 @@ class ChessBoard(QWidget):
         painter = QPainter(self)
 
         self.draw_squares(painter)
+        self.draw_selection(painter)
         self.draw_pieces(painter)
 
     # Dibujar las 64 casillas del tablero
@@ -104,3 +106,50 @@ class ChessBoard(QWidget):
                         Qt.AlignmentFlag.AlignCenter,
                         symbol
                     )
+
+
+
+    def mousePressEvent(self, event):
+
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+
+        x = event.position().x()
+        y = event.position().y()
+
+        col = int(x // self.square_size)
+        row = int(y // self.square_size)
+
+        if not (0 <= row < 8 and 0 <= col < 8):
+            return
+
+        square = chess.square(col, 7 - row)
+
+        piece = self.board.piece_at(square)
+
+        if piece is not None and piece.color == self.board.turn:
+            self.selected_square = square
+        else:
+            self.selected_square = None
+
+        self.update()
+
+
+    def draw_selection(self, painter):
+
+        if self.selected_square is None:
+            return
+
+        col = chess.square_file(self.selected_square)
+        row = 7 - chess.square_rank(self.selected_square)
+
+        painter.fillRect(
+            col * self.square_size,
+            row * self.square_size,
+            self.square_size,
+            self.square_size,
+            QColor("#E8D34F")
+        )
+
+
+
