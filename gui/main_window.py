@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QShortcut, QKeySequence
 
 from gui.chess_board import ChessBoard
 from gui.history_panel import HistoryPanel
@@ -27,7 +28,6 @@ class MainWindow(QMainWindow):
 
         self.setMinimumSize(720, 500)
 
-        # Aplicar tema visual
         self.setStyleSheet(Theme.STYLESHEET)
 
         # Contenedor principal
@@ -67,7 +67,7 @@ class MainWindow(QMainWindow):
         subtitle = QLabel("CHESS ANALYSIS PLATFORM")
         subtitle.setObjectName("subtitle")
 
-        # Indicador del estado de la partida
+        # Estado de la partida
         self.status_label = QLabel()
 
         self.status_label.setObjectName("statusLabel")
@@ -98,21 +98,42 @@ class MainWindow(QMainWindow):
         self.history_panel = HistoryPanel()
 
         # Botones de navegación
-        self.undo_button = QPushButton("Undo")
-        self.redo_button = QPushButton("Redo")
+        self.first_button = QPushButton("<<")
+        self.undo_button = QPushButton("<")
+        self.redo_button = QPushButton(">")
+        self.last_button = QPushButton(">>")
+
+        self.first_button.setToolTip(
+            "Go to initial position"
+        )
 
         self.undo_button.setToolTip(
-            "Undo the last move"
+            "Previous move"
         )
 
         self.redo_button.setToolTip(
-            "Restore the last undone move"
+            "Next move"
+        )
+
+        self.last_button.setToolTip(
+            "Go to final position"
         )
 
         navigation_layout = QHBoxLayout()
 
+        navigation_layout.addWidget(self.first_button)
         navigation_layout.addWidget(self.undo_button)
         navigation_layout.addWidget(self.redo_button)
+        navigation_layout.addWidget(self.last_button)
+
+        # Indicador de posición dentro del historial
+        self.position_label = QLabel()
+
+        self.position_label.setObjectName("subtitle")
+
+        self.position_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
 
         # Añadir componentes al panel lateral
         side_layout.addWidget(app_title)
@@ -129,11 +150,13 @@ class MainWindow(QMainWindow):
 
         side_layout.addWidget(self.history_panel, 1)
 
+        side_layout.addWidget(self.position_label)
+
         side_layout.addLayout(navigation_layout)
 
         side_panel.setLayout(side_layout)
 
-        # El tablero ocupa todo el espacio posible
+        # Añadir tablero y panel lateral
         main_layout.addWidget(self.board, 1)
 
         main_layout.addWidget(side_panel)
@@ -147,12 +170,20 @@ class MainWindow(QMainWindow):
             self.new_game
         )
 
+        self.first_button.clicked.connect(
+            self.go_to_start
+        )
+
         self.undo_button.clicked.connect(
-            self.board.undo_move
+            self.previous_move
         )
 
         self.redo_button.clicked.connect(
-            self.board.redo_move
+            self.next_move
+        )
+
+        self.last_button.clicked.connect(
+            self.go_to_end
         )
 
         self.save_button.clicked.connect(
@@ -163,12 +194,21 @@ class MainWindow(QMainWindow):
             self.load_game
         )
 
+        # Conectar el historial con la navegación
+        self.history_panel.move_selected.connect(
+            self.go_to_position
+        )
+
         # Atajos de teclado
         self.undo_button.setShortcut("Ctrl+Z")
         self.redo_button.setShortcut("Ctrl+Shift+Z")
 
         self.save_button.setShortcut("Ctrl+S")
         self.load_button.setShortcut("Ctrl+O")
+
+        self.shortcuts = []
+
+        self.create_shortcuts()
 
         # Actualizar cuando cambie la partida
         self.board.move_made.connect(
@@ -177,12 +217,81 @@ class MainWindow(QMainWindow):
 
         self.update_history()
 
+    # Crear atajos adicionales
+    def create_shortcuts(self):
+
+        shortcuts = {
+            "Left": self.previous_move,
+            "Right": self.next_move,
+            "Home": self.go_to_start,
+            "End": self.go_to_end
+        }
+
+        for key, action in shortcuts.items():
+
+            shortcut = QShortcut(
+                QKeySequence(key),
+                self
+            )
+
+            shortcut.activated.connect(action)
+
+            self.shortcuts.append(shortcut)
+
+    # Recuperar una posición concreta
+    def go_to_position(self, ply):
+
+        controller = self.board.controller
+
+        if controller.go_to_ply(ply):
+
+            self.board.refresh_board()
+
+    # Ir a la posición inicial
+    def go_to_start(self):
+
+        self.go_to_position(0)
+
+    # Ir a la posición final
+    def go_to_end(self):
+
+        controller = self.board.controller
+
+        self.go_to_position(
+            controller.get_total_plies()
+        )
+
+    # Retroceder una media jugada
+    def previous_move(self):
+
+        controller = self.board.controller
+
+        if controller.can_undo():
+
+            self.go_to_position(
+                controller.get_current_ply() - 1
+            )
+
+    # Avanzar una media jugada
+    def next_move(self):
+
+        controller = self.board.controller
+
+        if controller.can_redo():
+
+            self.go_to_position(
+                controller.get_current_ply() + 1
+            )
+
     # Reiniciar la partida
     def new_game(self):
 
+        controller = self.board.controller
+
         if (
-            self.board.board.move_stack
-            or self.board.controller.can_redo()
+            controller.get_total_plies() > 0
+            or controller.board.fen() !=
+            controller.board.starting_fen
         ):
 
             answer = QMessageBox.question(
@@ -206,9 +315,30 @@ class MainWindow(QMainWindow):
 
         moves = controller.get_move_history()
 
-        self.history_panel.update_history(moves)
+        current_ply = controller.get_current_ply()
+
+        total_plies = controller.get_total_plies()
+
+        initial_board = controller.board.root()
+
+        # Actualizar historial completo
+        self.history_panel.update_history(
+            moves,
+            current_ply,
+            initial_board.fullmove_number,
+            initial_board.turn
+        )
+
+        # Actualizar indicador de posición
+        self.position_label.setText(
+            f"Position {current_ply} / {total_plies}"
+        )
 
         # Actualizar botones
+        self.first_button.setEnabled(
+            controller.can_undo()
+        )
+
         self.undo_button.setEnabled(
             controller.can_undo()
         )
@@ -217,7 +347,11 @@ class MainWindow(QMainWindow):
             controller.can_redo()
         )
 
-        # Estado de la partida
+        self.last_button.setEnabled(
+            controller.can_redo()
+        )
+
+        # Obtener estado de la partida
         outcome = controller.get_outcome()
 
         if outcome is not None:
@@ -242,9 +376,14 @@ class MainWindow(QMainWindow):
             if controller.board.is_check():
                 status += " - Check"
 
+        # Indicar si estamos revisando una posición
+        if current_ply < total_plies:
+
+            status += "\nReviewing game"
+
         self.status_label.setText(status)
 
-        # Cambiar el indicador de color si hay jaque
+        # Cambiar el color si hay jaque
         if controller.board.is_check():
 
             self.status_label.setStyleSheet(
@@ -298,9 +437,12 @@ class MainWindow(QMainWindow):
         if not filename:
             return
 
+        controller = self.board.controller
+
         if (
-            self.board.board.move_stack
-            or self.board.controller.can_redo()
+            controller.get_total_plies() > 0
+            or controller.board.fen() !=
+            controller.board.starting_fen
         ):
 
             answer = QMessageBox.question(
@@ -317,7 +459,7 @@ class MainWindow(QMainWindow):
 
         try:
 
-            self.board.controller.load_game(filename)
+            controller.load_game(filename)
 
             self.board.refresh_board()
 

@@ -8,13 +8,16 @@ from PySide6.QtWidgets import (
     QAbstractItemView
 )
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
 
 from gui.theme import Theme
 
 
 class HistoryPanel(QWidget):
+
+    # Señal que indica la posición solicitada
+    move_selected = Signal(int)
 
     def __init__(self):
         super().__init__()
@@ -39,18 +42,14 @@ class HistoryPanel(QWidget):
 
         self.table.verticalHeader().setVisible(False)
 
-        # Eliminar cuadrícula
         self.table.setShowGrid(False)
 
-        # Alternar colores de las filas
         self.table.setAlternatingRowColors(True)
 
-        # Desactivar edición
         self.table.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
 
-        # Desactivar selección manual por ahora
         self.table.setSelectionMode(
             QAbstractItemView.SelectionMode.NoSelection
         )
@@ -79,27 +78,43 @@ class HistoryPanel(QWidget):
 
         self.table.setColumnWidth(0, 40)
 
-        # Altura uniforme de las filas
         self.table.verticalHeader().setDefaultSectionSize(34)
+
+        # Detectar clics en las jugadas
+        self.table.cellClicked.connect(
+            self.on_cell_clicked
+        )
 
         layout.addWidget(self.title)
         layout.addWidget(self.table)
 
         self.setLayout(layout)
 
-    # Actualizar el historial
-    def update_history(self, moves):
+    # Actualizar el historial completo
+    def update_history(
+        self,
+        moves,
+        current_ply,
+        start_fullmove=1,
+        starts_white=True
+    ):
 
-        rows = (len(moves) + 1) // 2
+        offset = 0 if starts_white else 1
+
+        rows = (len(moves) + offset + 1) // 2
 
         self.table.clearContents()
 
         self.table.setRowCount(rows)
 
+        current_item = None
+
         # Numerar las jugadas
         for row in range(rows):
 
-            number = QTableWidgetItem(str(row + 1))
+            number = QTableWidgetItem(
+                str(start_fullmove + row)
+            )
 
             number.setTextAlignment(
                 Qt.AlignmentFlag.AlignCenter
@@ -111,11 +126,13 @@ class HistoryPanel(QWidget):
 
             self.table.setItem(row, 0, number)
 
-        # Introducir las jugadas
+        # Introducir los movimientos
         for index, move in enumerate(moves):
 
-            row = index // 2
-            col = index % 2 + 1
+            ply = index + 1
+
+            row = (index + offset) // 2
+            col = (index + offset) % 2 + 1
 
             item = QTableWidgetItem(move)
 
@@ -123,9 +140,15 @@ class HistoryPanel(QWidget):
                 Qt.AlignmentFlag.AlignCenter
             )
 
-            # Resaltar la última jugada
-            if index == len(moves) - 1:
+            # Asociar la celda con su ply
+            item.setData(
+                Qt.ItemDataRole.UserRole,
+                ply
+            )
 
+            if ply == current_ply:
+
+                # Posición actualmente visible
                 item.setBackground(
                     QColor("#203E4D")
                 )
@@ -139,6 +162,48 @@ class HistoryPanel(QWidget):
 
                 item.setFont(font)
 
+                current_item = item
+
+            elif ply > current_ply:
+
+                # Movimientos posteriores
+                item.setForeground(
+                    QColor("#67717D")
+                )
+
+            else:
+
+                # Movimientos anteriores
+                item.setForeground(
+                    QColor(Theme.TEXT)
+                )
+
             self.table.setItem(row, col, item)
 
-        self.table.scrollToBottom()
+        # Mantener visible la posición actual
+        if current_item is not None:
+
+            self.table.scrollToItem(current_item)
+
+        elif current_ply == 0:
+
+            self.table.scrollToTop()
+
+    # Gestionar un clic sobre una jugada
+    def on_cell_clicked(self, row, column):
+
+        if column == 0:
+            return
+
+        item = self.table.item(row, column)
+
+        if item is None:
+            return
+
+        ply = item.data(
+            Qt.ItemDataRole.UserRole
+        )
+
+        if ply is not None:
+
+            self.move_selected.emit(ply)
