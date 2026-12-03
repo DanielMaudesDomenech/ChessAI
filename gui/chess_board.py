@@ -1,6 +1,10 @@
 import chess
+import math
 
+from PySide6.QtCore import QPointF
+from PySide6.QtGui import QPolygonF
 from pathlib import Path
+from PySide6.QtGui import QPixmap
 
 from PySide6.QtWidgets import (
     QWidget,
@@ -38,6 +42,11 @@ class ChessBoard(QWidget):
     def __init__(self):
         super().__init__()
 
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_OpaquePaintEvent,
+            True
+        )
+
         # Estado lógico de la partida
         self.controller = GameController()
         self.board = self.controller.board
@@ -45,6 +54,7 @@ class ChessBoard(QWidget):
         # Estado de selección
         self.selected_square = None
         self.legal_moves = []
+        self.best_move = None
 
         # Estado del arrastre
         self.dragging = False
@@ -64,6 +74,9 @@ class ChessBoard(QWidget):
 
         # Cargar piezas SVG
         self.piece_renderers = {}
+        self.piece_pixmaps = {}
+        self.cached_piece_size = None
+
         self.load_pieces()
 
     def sizeHint(self):
@@ -145,6 +158,7 @@ class ChessBoard(QWidget):
         self.draw_coordinates(painter)
         self.draw_pieces(painter)
         self.draw_legal_moves(painter)
+        self.draw_best_move(painter)
         self.draw_dragged_piece(painter)
 
     # Dibujar las 64 casillas
@@ -168,12 +182,16 @@ class ChessBoard(QWidget):
     # Dibujar las piezas SVG
     def draw_pieces(self, painter):
 
+        self.update_piece_cache()
+
         margin = self.square_size * 0.03
 
         for square in chess.SQUARES:
 
-            # Ocultar la pieza que estamos arrastrando
-            if self.dragging and square == self.drag_square:
+            if (
+                self.dragging
+                and square == self.drag_square
+            ):
                 continue
 
             piece = self.board.piece_at(square)
@@ -185,41 +203,46 @@ class ChessBoard(QWidget):
 
             name = color + piece.symbol().upper()
 
-            renderer = self.piece_renderers[name]
+            pixmap = self.piece_pixmaps[name]
 
-            rect = self.square_rect(square)
-
-            rect = rect.adjusted(
+            rect = self.square_rect(square).adjusted(
                 margin,
                 margin,
                 -margin,
                 -margin
             )
 
-            renderer.render(painter, rect)
+            painter.drawPixmap(
+                rect,
+                pixmap,
+                QRectF(pixmap.rect())
+            )
+
 
     # Dibujar la pieza que sigue al cursor
     def draw_dragged_piece(self, painter):
 
-        if not self.dragging:
+        if (
+            not self.dragging
+            or self.drag_square is None
+            or self.drag_position is None
+        ):
             return
 
-        if self.drag_square is None:
-            return
-
-        if self.drag_position is None:
-            return
-
-        piece = self.board.piece_at(self.drag_square)
+        piece = self.board.piece_at(
+            self.drag_square
+        )
 
         if piece is None:
             return
+
+        self.update_piece_cache()
 
         color = "w" if piece.color else "b"
 
         name = color + piece.symbol().upper()
 
-        renderer = self.piece_renderers[name]
+        pixmap = self.piece_pixmaps[name]
 
         size = self.square_size * 0.94
 
@@ -230,7 +253,12 @@ class ChessBoard(QWidget):
             size
         )
 
-        renderer.render(painter, rect)
+        painter.drawPixmap(
+            rect,
+            pixmap,
+            QRectF(pixmap.rect())
+        )
+
 
     # Dibujar las coordenadas algebraicas
     def draw_coordinates(self, painter):
@@ -693,6 +721,7 @@ class ChessBoard(QWidget):
 
         self.selected_square = None
         self.legal_moves = []
+        self.best_move = None
 
         self.clear_drag()
 
@@ -722,3 +751,167 @@ class ChessBoard(QWidget):
             self.refresh_board()
 
             self.check_game_over()
+
+    def set_best_move(self, move):
+
+        if move is not None:
+
+            if move not in self.board.legal_moves:
+                move = None
+
+        self.best_move = move
+
+        self.update()
+
+    def clear_best_move(self):
+
+        self.best_move = None
+
+        self.update()
+
+    def draw_best_move(self, painter):
+
+        if self.best_move is None:
+            return
+
+        painter.save()
+
+        start = self.square_rect(
+            self.best_move.from_square
+        ).center()
+
+        end = self.square_rect(
+            self.best_move.to_square
+        ).center()
+
+        dx = end.x() - start.x()
+        dy = end.y() - start.y()
+
+        distance = math.hypot(dx, dy)
+
+        if distance == 0:
+
+            painter.restore()
+            return
+
+        ux = dx / distance
+        uy = dy / distance
+
+        size = self.square_size
+
+        arrow_width = size * 0.13
+        head_length = size * 0.30
+        head_width = size * 0.22
+
+        color = QColor(Theme.ACCENT)
+        color.setAlpha(190)
+
+        # Acortar el origen de la flecha
+        origin = QPointF(
+            start.x() + ux * size * 0.12,
+            start.y() + uy * size * 0.12
+        )
+
+        # Base de la punta
+        base = QPointF(
+            end.x() - ux * head_length,
+            end.y() - uy * head_length
+        )
+
+        # Dibujar el cuerpo
+        pen = QPen(color)
+
+        pen.setWidthF(arrow_width)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+
+        painter.setPen(pen)
+
+        painter.drawLine(origin, base)
+
+        # Dibujar la punta triangular
+        left = QPointF(
+            base.x() - uy * head_width,
+            base.y() + ux * head_width
+        )
+
+        right = QPointF(
+            base.x() + uy * head_width,
+            base.y() - ux * head_width
+        )
+
+        arrow_head = QPolygonF([
+            end,
+            left,
+            right
+        ])
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(color))
+
+        painter.drawPolygon(arrow_head)
+
+        painter.restore()
+
+
+    def update_piece_cache(self):
+
+        size = max(
+            1,
+            round(self.square_size * 0.94)
+        )
+
+        dpr = self.devicePixelRatioF()
+
+        cache_key = (size, dpr)
+
+        # No regenerar si el tamano no ha cambiado
+        if self.cached_piece_size == cache_key:
+            return
+
+        self.piece_pixmaps.clear()
+
+        pixel_size = max(
+            1,
+            round(size * dpr)
+        )
+
+        for name, renderer in self.piece_renderers.items():
+
+            pixmap = QPixmap(
+                pixel_size,
+                pixel_size
+            )
+
+            pixmap.setDevicePixelRatio(dpr)
+
+            pixmap.fill(
+                Qt.GlobalColor.transparent
+            )
+
+            painter = QPainter(pixmap)
+
+            painter.setRenderHint(
+                QPainter.RenderHint.Antialiasing
+            )
+
+            painter.setRenderHint(
+                QPainter.RenderHint.SmoothPixmapTransform
+            )
+
+            logical_size = pixel_size / dpr
+
+            renderer.render(
+                painter,
+                QRectF(
+                    0,
+                    0,
+                    logical_size,
+                    logical_size
+                )
+            )
+
+            painter.end()
+
+            self.piece_pixmaps[name] = pixmap
+
+        self.cached_piece_size = cache_key
