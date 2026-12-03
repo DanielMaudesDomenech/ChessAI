@@ -6,6 +6,7 @@ from engine.evaluation import Evaluator, MATE_SCORE
 from engine.minimax import SearchResult
 from engine.move_ordering import MoveOrdering
 from engine.quiescence import QuiescenceSearch
+from engine.incremental_zobrist import IncrementalZobrist
 
 from engine.transposition_table import (
     TranspositionTable,
@@ -22,7 +23,8 @@ class AlphaBetaEngine:
         use_quiescence=False,
         quiescence_depth=8,
         use_transposition_table=False,
-        tt_size=100_000
+        tt_size=100_000,
+        use_incremental_hashing=False
     ):
 
         self.evaluator = evaluator
@@ -31,6 +33,10 @@ class AlphaBetaEngine:
         self.use_quiescence = use_quiescence
         self.use_transposition_table = (
             use_transposition_table
+        )
+
+        self.use_incremental_hashing = (
+            use_incremental_hashing
         )
 
         self.nodes = 0
@@ -45,6 +51,53 @@ class AlphaBetaEngine:
         self.tt = TranspositionTable(
             max_entries=tt_size
         )
+
+        self.incremental_hash = IncrementalZobrist(
+            hasher=self.tt.hasher
+        )
+
+    @property
+    def incremental_enabled(self):
+
+        return (
+            self.use_incremental_hashing
+            and self.use_transposition_table
+        )
+
+    # Ejecutar movimiento
+    def push(self, board, move):
+
+        if self.incremental_enabled:
+
+            self.incremental_hash.push(board, move)
+
+        else:
+
+            board.push(move)
+
+    # Deshacer movimiento
+    def pop(self, board):
+
+        if self.incremental_enabled:
+
+            self.incremental_hash.pop(board)
+
+        else:
+
+            board.pop()
+
+    # Obtener clave de la tabla
+    def get_tt_key(self, board, ply=0):
+
+        if self.incremental_enabled:
+
+            return self.tt.get_key(
+                board,
+                ply,
+                hash_value=self.incremental_hash.value
+            )
+
+        return self.tt.get_key(board, ply)
 
     # Obtener movimientos legales
     def get_moves(
@@ -61,13 +114,57 @@ class AlphaBetaEngine:
 
             moves = list(board.legal_moves)
 
-        # Priorizar el mejor movimiento almacenado
         if tt_move is not None and tt_move in moves:
 
             moves.remove(tt_move)
             moves.insert(0, tt_move)
 
         return moves
+
+    # Evaluar posiciones terminales
+    @staticmethod
+    def terminal_score(outcome, ply):
+
+        if outcome.winner == chess.WHITE:
+            return MATE_SCORE - ply
+
+        if outcome.winner == chess.BLACK:
+            return -MATE_SCORE + ply
+
+        return 0
+
+    # Evaluar el horizonte de busqueda
+    def evaluate_leaf(self, board, alpha, beta, ply):
+
+        if not self.use_quiescence:
+
+            return self.evaluator.evaluate(board)
+
+        previous_nodes = self.quiescence.nodes
+        previous_cutoffs = self.quiescence.cutoffs
+
+        score = self.quiescence.search(
+            board,
+            alpha,
+            beta,
+            ply
+        )
+
+        visited = (
+            self.quiescence.nodes
+            - previous_nodes
+        )
+
+        self.qnodes += visited
+
+        self.nodes += visited - 1
+
+        self.cutoffs += (
+            self.quiescence.cutoffs
+            - previous_cutoffs
+        )
+
+        return score
 
     # Algoritmo recursivo alfa-beta
     def alpha_beta(
@@ -79,55 +176,29 @@ class AlphaBetaEngine:
         ply: int = 0
     ) -> int:
 
+        # Permitir llamadas directas al algoritmo
+        if self.incremental_enabled and ply == 0:
+
+            self.incremental_hash.initialize(board)
+
         self.nodes += 1
 
-        # Comprobar posiciones terminales
         outcome = board.outcome()
 
         if outcome is not None:
 
-            if outcome.winner == chess.WHITE:
-                return MATE_SCORE - ply
+            return self.terminal_score(
+                outcome, ply
+            )
 
-            if outcome.winner == chess.BLACK:
-                return -MATE_SCORE + ply
-
-            return 0
-
-        # Alcanzar el horizonte de busqueda
         if depth == 0:
 
-            if self.use_quiescence:
-
-                previous_nodes = self.quiescence.nodes
-                previous_cutoffs = (
-                    self.quiescence.cutoffs
-                )
-
-                score = self.quiescence.search(
-                    board,
-                    alpha,
-                    beta,
-                    ply
-                )
-
-                visited = (
-                    self.quiescence.nodes
-                    - previous_nodes
-                )
-
-                self.qnodes += visited
-
-                self.nodes += visited - 1
-
-                self.cutoffs += (
-                    self.quiescence.cutoffs
-                    - previous_cutoffs
-                )
-
-                return score
-
-            return self.evaluator.evaluate(board)
+            return self.evaluate_leaf(
+                board,
+                alpha,
+                beta,
+                ply
+            )
 
         original_alpha = alpha
         original_beta = beta
@@ -135,10 +206,10 @@ class AlphaBetaEngine:
         tt_key = None
         tt_move = None
 
-        # Consultar la tabla de transposicion
+        # Consultar tabla de transposicion
         if self.use_transposition_table:
 
-            tt_key = self.tt.get_key(board, ply)
+            tt_key = self.get_tt_key(board, ply)
 
             entry = self.tt.probe(tt_key)
 
@@ -146,14 +217,11 @@ class AlphaBetaEngine:
 
                 tt_move = entry.best_move
 
-                # Igual profundidad para conservar
-                # los resultados de busqueda fija
                 if entry.depth == depth:
 
                     if entry.flag == TTFlag.EXACT:
 
                         self.tt.cutoffs += 1
-
                         return entry.score
 
                     if (
@@ -162,7 +230,6 @@ class AlphaBetaEngine:
                     ):
 
                         self.tt.cutoffs += 1
-
                         return entry.score
 
                     if (
@@ -171,7 +238,6 @@ class AlphaBetaEngine:
                     ):
 
                         self.tt.cutoffs += 1
-
                         return entry.score
 
         legal_moves = self.get_moves(
@@ -181,28 +247,33 @@ class AlphaBetaEngine:
 
         best_move = None
 
-        # Turno de las blancas
-        if board.turn == chess.WHITE:
+        maximizing = board.turn == chess.WHITE
 
-            best_score = float("-inf")
+        best_score = (
+            float("-inf")
+            if maximizing
+            else float("inf")
+        )
 
-            for move in legal_moves:
+        for move in legal_moves:
 
-                board.push(move)
+            self.push(board, move)
 
-                try:
+            try:
 
-                    score = self.alpha_beta(
-                        board,
-                        depth - 1,
-                        alpha,
-                        beta,
-                        ply + 1
-                    )
+                score = self.alpha_beta(
+                    board,
+                    depth - 1,
+                    alpha,
+                    beta,
+                    ply + 1
+                )
 
-                finally:
+            finally:
 
-                    board.pop()
+                self.pop(board)
+
+            if maximizing:
 
                 if score > best_score:
 
@@ -211,33 +282,7 @@ class AlphaBetaEngine:
 
                 alpha = max(alpha, best_score)
 
-                if beta <= alpha:
-
-                    self.cutoffs += 1
-                    break
-
-        # Turno de las negras
-        else:
-
-            best_score = float("inf")
-
-            for move in legal_moves:
-
-                board.push(move)
-
-                try:
-
-                    score = self.alpha_beta(
-                        board,
-                        depth - 1,
-                        alpha,
-                        beta,
-                        ply + 1
-                    )
-
-                finally:
-
-                    board.pop()
+            else:
 
                 if score < best_score:
 
@@ -246,12 +291,12 @@ class AlphaBetaEngine:
 
                 beta = min(beta, best_score)
 
-                if beta <= alpha:
+            if beta <= alpha:
 
-                    self.cutoffs += 1
-                    break
+                self.cutoffs += 1
+                break
 
-        # Guardar el resultado de la busqueda
+        # Guardar resultado
         if self.use_transposition_table:
 
             if best_score <= original_alpha:
@@ -294,30 +339,30 @@ class AlphaBetaEngine:
         self.qnodes = 0
 
         self.quiescence.reset()
-
-        # Cada busqueda comienza con la tabla vacia
         self.tt.clear()
 
         start_time = perf_counter()
 
         search_board = board.copy()
 
+        if self.incremental_enabled:
+
+            self.incremental_hash.initialize(
+                search_board
+            )
+
         alpha = float("-inf")
         beta = float("inf")
 
-        # Comprobar posiciones terminales
-        if search_board.is_game_over():
+        outcome = search_board.outcome()
 
-            score = self.alpha_beta(
-                search_board,
-                depth,
-                alpha,
-                beta
-            )
+        if outcome is not None:
+
+            self.nodes = 1
 
             return SearchResult(
                 move=None,
-                score=score,
+                score=self.terminal_score(outcome, 0),
                 depth=depth,
                 nodes=self.nodes,
                 elapsed_time=perf_counter() - start_time
@@ -325,26 +370,29 @@ class AlphaBetaEngine:
 
         best_move = None
 
-        maximizing = (
-            search_board.turn == chess.WHITE
+        maximizing = search_board.turn == chess.WHITE
+
+        best_score = (
+            float("-inf")
+            if maximizing
+            else float("inf")
         )
 
-        if maximizing:
-
-            best_score = float("-inf")
-
-        else:
-
-            best_score = float("inf")
-
-        # Contabilizar la posicion raiz
         self.nodes += 1
 
         legal_moves = self.get_moves(search_board)
 
         for move in legal_moves:
 
-            search_board.push(move)
+            # Si el hijo es una hoja, no necesita hash:
+            # no consultamos la TT a profundidad cero.
+            if depth == 1:
+
+                search_board.push(move)
+
+            else:
+
+                self.push(search_board, move)
 
             try:
 
@@ -358,7 +406,13 @@ class AlphaBetaEngine:
 
             finally:
 
-                search_board.pop()
+                if depth == 1:
+
+                    search_board.pop()
+
+                else:
+
+                    self.pop(search_board)
 
             if maximizing:
 
@@ -378,23 +432,20 @@ class AlphaBetaEngine:
 
                 beta = min(beta, best_score)
 
-        # Almacenar tambien la posicion raiz
         if self.use_transposition_table:
 
             self.tt.store(
-                key=self.tt.get_key(search_board),
+                key=self.get_tt_key(search_board),
                 depth=depth,
                 score=best_score,
                 flag=TTFlag.EXACT,
                 best_move=best_move
             )
 
-        elapsed_time = perf_counter() - start_time
-
         return SearchResult(
             move=best_move,
             score=best_score,
             depth=depth,
             nodes=self.nodes,
-            elapsed_time=elapsed_time
+            elapsed_time=perf_counter() - start_time
         )

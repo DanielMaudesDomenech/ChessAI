@@ -51,7 +51,6 @@ class TranspositionTable:
             ).split()[:4]
         )
 
-    # Historial relevante para las repeticiones
     def repetition_context(self, board):
 
         temporary = board.copy()
@@ -77,11 +76,15 @@ class TranspositionTable:
 
         return tuple(sorted(positions.items()))
 
-    # Construir una clave segura para la busqueda
-    def get_key(self, board, ply=0):
+    # Construir una clave de busqueda
+    def get_key(self, board, ply=0, hash_value=None):
+
+        if hash_value is None:
+
+            hash_value = self.hasher.hash(board)
 
         return (
-            self.hasher.hash(board),
+            hash_value,
             self.position_signature(board),
             board.halfmove_clock,
             self.repetition_context(board),
@@ -119,7 +122,6 @@ class TranspositionTable:
 
         existing = self.table.get(key)
 
-        # Conservar las busquedas mas profundas
         if existing is not None:
 
             if existing.depth > depth:
@@ -132,8 +134,6 @@ class TranspositionTable:
             ):
                 return
 
-        # Eliminar la entrada mas antigua
-        # si hemos alcanzado la capacidad maxima
         if (
             existing is None
             and len(self.table) >= self.max_entries
