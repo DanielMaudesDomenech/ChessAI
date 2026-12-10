@@ -14,3 +14,12 @@ __pycache__/
 # Datos de entrenamiento y modelos
 data/
 models/
+
+# External chess engines and neural weights
+/engines/
+
+# Local chess database
+/data/
+
+# Trained neural networks
+/models/

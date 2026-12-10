@@ -18,8 +18,9 @@ class SearchResult:
 
 class MinimaxEngine:
 
-    def __init__(self):
+    def __init__(self, evaluator=Evaluator):
 
+        self.evaluator = evaluator
         self.nodes = 0
 
     # Algoritmo recursivo Minimax
@@ -32,7 +33,7 @@ class MinimaxEngine:
 
         self.nodes += 1
 
-        # Comprobar si la partida ha terminado
+        # Comprobar posiciones terminales
         outcome = board.outcome()
 
         if outcome is not None:
@@ -45,12 +46,11 @@ class MinimaxEngine:
 
             return 0
 
-        # Caso base de la recursividad
+        # Evaluar utilizando el evaluador seleccionado
         if depth == 0:
 
-            return Evaluator.evaluate(board)
+            return self.evaluator.evaluate(board)
 
-        # Obtener todos los movimientos legales
         legal_moves = list(board.legal_moves)
 
         # Turno de las blancas: maximizar
@@ -125,7 +125,6 @@ class MinimaxEngine:
 
         start_time = perf_counter()
 
-        # Trabajar sobre una copia del tablero
         search_board = board.copy()
 
         if search_board.is_game_over():
@@ -157,7 +156,6 @@ class MinimaxEngine:
 
         legal_moves = list(search_board.legal_moves)
 
-        # Explorar todos los movimientos iniciales
         for move in legal_moves:
 
             search_board.push(move)

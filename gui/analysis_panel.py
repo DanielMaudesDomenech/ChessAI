@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from engine.evaluation import MATE_SCORE
 from engine.tapered_evaluation import TaperedEvaluator
+from engine.engine_manager import EngineManager
 
 from gui.engine_worker import EngineWorker
 from gui.theme import Theme
@@ -23,7 +24,11 @@ class AnalysisPanel(QWidget):
     best_move_changed = Signal(object)
     evaluation_changed = Signal(object)
 
-    def __init__(self, board_provider, parent=None):
+    def __init__(
+        self,
+        board_provider,
+        parent=None
+    ):
 
         super().__init__(parent)
 
@@ -34,9 +39,6 @@ class AnalysisPanel(QWidget):
 
         self.next_search_id = 0
         self.active_search_id = None
-
-        self.total_iteration_nodes = 0
-        self.total_iteration_time = 0.0
 
         self.pending_analysis = False
 
@@ -49,61 +51,67 @@ class AnalysisPanel(QWidget):
         )
 
         self.build_ui()
+
         self.clear_results()
+
         self.update_buttons()
 
     def build_ui(self):
 
         layout = QVBoxLayout(self)
 
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(
+            0, 0, 0, 0
+        )
+
         layout.setSpacing(6)
 
-        # Engine and analysis mode
+        # Engine controls
         controls = QHBoxLayout()
 
         controls.setSpacing(4)
 
         self.engine_selector = QComboBox()
 
-        self.engine_selector.addItem(
-            "Alpha-Beta",
-            "alpha_beta"
-        )
+        for engine in EngineManager.get_engines():
 
-        self.mode_selector = QComboBox()
-
-        self.mode_selector.addItems([
-            "Instant",
-            "Manual",
-            "Auto"
-        ])
-
-        self.mode_selector.setCurrentText("Manual")
+            self.engine_selector.addItem(
+                engine.name,
+                engine.engine_id
+            )
 
         self.time_selector = QComboBox()
 
-        for label, seconds in [
-            ("0.5 s", 0.5),
-            ("1 s", 1.0),
-            ("3 s", 3.0),
-            ("5 s", 5.0),
-            ("10 s", 10.0),
-            ("30 s", 30.0)
+        for seconds in [
+            0.5, 1, 3, 5, 10, 30
         ]:
 
             self.time_selector.addItem(
-                label, seconds
+                f"{seconds:g} s",
+                float(seconds)
             )
 
         self.time_selector.setCurrentIndex(2)
+
+        self.auto_button = QPushButton("Auto")
+
+        self.auto_button.setCheckable(True)
+
+        self.auto_button.setToolTip(
+            "Automatic analysis after every move"
+        )
 
         controls.addWidget(
             self.engine_selector, 1
         )
 
-        controls.addWidget(self.mode_selector)
-        controls.addWidget(self.time_selector)
+        controls.addWidget(
+            self.time_selector
+        )
+
+        controls.addWidget(
+            self.auto_button
+        )
 
         layout.addLayout(controls)
 
@@ -113,7 +121,7 @@ class AnalysisPanel(QWidget):
         self.evaluation_label = QLabel("-")
 
         self.evaluation_label.setStyleSheet(
-            "font-size: 16px;"
+            "font-size: 15px;"
             "font-weight: bold;"
         )
 
@@ -121,8 +129,15 @@ class AnalysisPanel(QWidget):
 
         self.best_move_label.setStyleSheet(
             f"color: {Theme.ACCENT};"
-            "font-size: 13px;"
+            "font-size: 12px;"
             "font-weight: bold;"
+        )
+
+        self.status_label = QLabel("Ready")
+
+        self.status_label.setStyleSheet(
+            f"color: {Theme.SECONDARY_TEXT};"
+            "font-size: 10px;"
         )
 
         score_layout.addWidget(
@@ -135,64 +150,25 @@ class AnalysisPanel(QWidget):
 
         score_layout.addStretch()
 
-        self.status_label = QLabel("Ready")
-
-        self.status_label.setStyleSheet(
-            f"color: {Theme.SECONDARY_TEXT};"
-            "font-size: 10px;"
-        )
-
-        self.status_label.setWordWrap(True)
-
         score_layout.addWidget(
-            self.status_label, 1
+            self.status_label
         )
 
         layout.addLayout(score_layout)
 
         # Compact statistics
-        statistics = QHBoxLayout()
+        self.statistics_label = QLabel("-")
 
-        statistics.setSpacing(5)
-
-        self.depth_label = QLabel("-")
-        self.nodes_label = QLabel("-")
-        self.nps_label = QLabel("-")
-        self.elapsed_label = QLabel("-")
-
-        for label in [
-            self.depth_label,
-            self.nodes_label,
-            self.nps_label,
-            self.elapsed_label
-        ]:
-
-            label.setStyleSheet(
-                f"color: {Theme.SECONDARY_TEXT};"
-                "font-size: 10px;"
-            )
-
-            statistics.addWidget(label)
-
-        self.depth_label.setToolTip(
-            "Search depth"
+        self.statistics_label.setStyleSheet(
+            f"color: {Theme.SECONDARY_TEXT};"
+            "font-size: 10px;"
         )
 
-        self.nodes_label.setToolTip(
-            "Searched nodes"
+        self.statistics_label.setWordWrap(True)
+
+        layout.addWidget(
+            self.statistics_label
         )
-
-        self.nps_label.setToolTip(
-            "Nodes per second"
-        )
-
-        self.elapsed_label.setToolTip(
-            "Search time"
-        )
-
-        statistics.addStretch()
-
-        layout.addLayout(statistics)
 
         # Principal variation
         self.pv_label = QLabel("-")
@@ -207,42 +183,46 @@ class AnalysisPanel(QWidget):
             "font-size: 11px;"
         )
 
-        layout.addWidget(self.pv_label)
+        layout.addWidget(
+            self.pv_label
+        )
 
-        # Search buttons
-        buttons = QHBoxLayout()
+        # Single search button
+        self.analyze_button = QPushButton(
+            "Analyze"
+        )
 
-        buttons.setSpacing(4)
-
-        self.analyze_button = QPushButton("Analyze")
-        self.stop_button = QPushButton("Stop")
-
-        buttons.addWidget(self.analyze_button)
-        buttons.addWidget(self.stop_button)
-
-        layout.addLayout(buttons)
+        layout.addWidget(
+            self.analyze_button
+        )
 
         # Connections
         self.analyze_button.clicked.connect(
-            self.start_analysis
+            self.toggle_analysis
         )
 
-        self.stop_button.clicked.connect(
-            self.stop_analysis
+        self.auto_button.toggled.connect(
+            self.auto_changed
         )
 
-        self.mode_selector.currentTextChanged.connect(
-            self.mode_changed
+        self.engine_selector.currentIndexChanged.connect(
+            self.engine_changed
         )
 
     @staticmethod
     def format_score(score):
 
+        if score is None:
+            return "-"
+
         if abs(score) >= MATE_SCORE - 1000:
 
             plies = MATE_SCORE - abs(score)
 
-            moves = max(0, (plies + 1) // 2)
+            moves = max(
+                0,
+                (plies + 1) // 2
+            )
 
             sign = "+" if score > 0 else "-"
 
@@ -252,6 +232,9 @@ class AnalysisPanel(QWidget):
 
     @staticmethod
     def format_number(number):
+
+        if number is None:
+            return "-"
 
         if number >= 1000000:
 
@@ -263,29 +246,19 @@ class AnalysisPanel(QWidget):
 
         return str(number)
 
-    def format_move(self, move):
-
-        if move is None:
-            return "-"
-
-        return self.search_board.san(move)
-
     def clear_results(self):
 
         self.best_move_changed.emit(None)
 
-        self.evaluation_label.setText("-")
         self.best_move_label.setText("-")
-        self.depth_label.setText("d -")
-        self.nodes_label.setText("- nodes")
-        self.nps_label.setText("- n/s")
-        self.elapsed_label.setText("- s")
-        self.pv_label.setText("-")
 
         self.best_move_label.setToolTip("")
 
-        self.total_iteration_nodes = 0
-        self.total_iteration_time = 0.0
+        self.statistics_label.setText("-")
+
+        self.pv_label.setText("-")
+
+        self.status_label.setToolTip("")
 
     def update_static_evaluation(self):
 
@@ -309,7 +282,9 @@ class AnalysisPanel(QWidget):
 
         else:
 
-            score = TaperedEvaluator.evaluate(board)
+            score = TaperedEvaluator.evaluate(
+                board
+            )
 
         self.evaluation_label.setText(
             self.format_score(score)
@@ -327,35 +302,60 @@ class AnalysisPanel(QWidget):
 
         busy = self.worker is not None
 
-        instant = (
-            self.mode_selector.currentText()
-            == "Instant"
-        )
+        pending = self.pending_analysis
 
         game_over = (
             self.board_provider().is_game_over()
         )
 
+        self.analyze_button.setText(
+            "Stop"
+            if busy or pending
+            else "Analyze"
+        )
+
+        stopping = (
+            busy
+            and self.worker.cancel_event.is_set()
+            and not pending
+        )
+
         self.analyze_button.setEnabled(
-            not busy
-            and not instant
-            and not game_over
+            not stopping
+            and (busy or pending or not game_over)
         )
 
         self.time_selector.setEnabled(
-            not busy and not instant
+            not busy
         )
 
-        self.stop_button.setEnabled(
-            self.pending_analysis
-            or (
-                busy
-                and not self.worker.cancel_event.is_set()
-            )
-        )
+    @Slot()
+    def toggle_analysis(self):
 
-    @Slot(str)
-    def mode_changed(self, mode):
+        if (
+            self.worker is not None
+            or self.pending_analysis
+        ):
+
+            self.stop_analysis()
+
+        else:
+
+            self.start_analysis()
+
+    @Slot(bool)
+    def auto_changed(self, enabled):
+
+        if enabled:
+
+            self.position_changed()
+
+        else:
+
+            self.stop_analysis()
+
+    @Slot(int)
+    def engine_changed(self, index):
 
         self.position_changed()
 
@@ -380,19 +380,25 @@ class AnalysisPanel(QWidget):
 
         if board.is_game_over():
 
-            self.status_label.setText("Game over")
+            self.status_label.setText(
+                "Game over"
+            )
 
-        elif self.mode_selector.currentText() == "Auto":
+        elif self.auto_button.isChecked():
 
             self.pending_analysis = True
 
-            self.status_label.setText("Waiting")
+            self.status_label.setText(
+                "Waiting"
+            )
 
             self.analysis_timer.start(150)
 
         else:
 
-            self.status_label.setText("Ready")
+            self.status_label.setText(
+                "Ready"
+            )
 
         self.update_buttons()
 
@@ -402,7 +408,7 @@ class AnalysisPanel(QWidget):
         if not self.pending_analysis:
             return
 
-        if self.mode_selector.currentText() != "Auto":
+        if not self.auto_button.isChecked():
             return
 
         if self.worker is not None:
@@ -416,9 +422,6 @@ class AnalysisPanel(QWidget):
     def start_analysis(self):
 
         if self.worker is not None:
-            return
-
-        if self.mode_selector.currentText() == "Instant":
             return
 
         self.pending_analysis = False
@@ -435,7 +438,9 @@ class AnalysisPanel(QWidget):
 
         if self.search_board.is_game_over():
 
-            self.status_label.setText("Game over")
+            self.status_label.setText(
+                "Game over"
+            )
 
             self.update_buttons()
 
@@ -447,6 +452,10 @@ class AnalysisPanel(QWidget):
             self.next_search_id
         )
 
+        engine_id = (
+            self.engine_selector.currentData()
+        )
+
         time_limit = (
             self.time_selector.currentData()
         )
@@ -455,6 +464,7 @@ class AnalysisPanel(QWidget):
             board=self.search_board,
             search_id=self.active_search_id,
             time_limit=time_limit,
+            engine_id=engine_id,
             parent=self
         )
 
@@ -474,7 +484,9 @@ class AnalysisPanel(QWidget):
             self.on_finished
         )
 
-        self.status_label.setText("Searching")
+        self.status_label.setText(
+            "Searching"
+        )
 
         self.update_buttons()
 
@@ -487,149 +499,153 @@ class AnalysisPanel(QWidget):
 
         self.analysis_timer.stop()
 
-        if self.worker is None:
+        if self.worker is not None:
 
-            self.status_label.setText("Stopped")
+            self.worker.cancel()
 
-            self.update_buttons()
+            self.status_label.setText(
+                "Stopping"
+            )
 
-            return
-
-        self.worker.cancel()
-
-        self.status_label.setText("Stopping")
-
-        self.update_buttons()
-
-    def update_move(self, move):
-
-        self.best_move_label.setText(
-            self.format_move(move)
-        )
-
-        tooltip = ""
-
-        if move is not None:
-
-            if self.search_board.is_kingside_castling(move):
-
-                tooltip = "Kingside castle"
-
-            elif self.search_board.is_queenside_castling(move):
-
-                tooltip = "Queenside castle"
-
-            else:
-
-                tooltip = move.uci()
-
-        self.best_move_label.setToolTip(tooltip)
-
-        self.best_move_changed.emit(move)
-
-    def update_score(self, score):
-
-        self.evaluation_label.setText(
-            self.format_score(score)
-        )
-
-        self.evaluation_label.setToolTip(
-            "Engine search evaluation"
-        )
-
-        self.evaluation_changed.emit(score)
-
-    def update_statistics(
-        self,
-        depth,
-        nodes,
-        elapsed
-    ):
-
-        nps = int(
-            nodes / max(elapsed, 0.000001)
-        )
-
-        self.depth_label.setText(
-            f"d{depth}"
-        )
-
-        self.nodes_label.setText(
-            f"{self.format_number(nodes)} nodes"
-        )
-
-        self.nps_label.setText(
-            f"{self.format_number(nps)} n/s"
-        )
-
-        self.elapsed_label.setText(
-            f"{elapsed:.1f}s"
-        )
-
-    @Slot(int, object)
-    def on_iteration(self, search_id, result):
-
-        if search_id != self.active_search_id:
-            return
-
-        self.total_iteration_nodes += result.nodes
-
-        self.total_iteration_time += (
-            result.elapsed_time
-        )
-
-        self.update_move(result.move)
-
-        self.update_score(result.score)
-
-        self.update_statistics(
-            result.depth,
-            self.total_iteration_nodes,
-            self.total_iteration_time
-        )
-
-        self.pv_label.setText(
-            "Searching..."
-        )
-
-    @Slot(int, object)
-    def on_result(self, search_id, result):
-
-        if search_id != self.active_search_id:
-            return
-
-        if result.depth == 0:
-
-            self.clear_results()
-
-            self.update_static_evaluation()
+        else:
 
             self.status_label.setText(
                 "Stopped"
             )
 
+        self.update_buttons()
+
+    def update_result(self, result):
+
+        if result.move is not None:
+
+            if result.move in self.search_board.legal_moves:
+
+                san = self.search_board.san(
+                    result.move
+                )
+
+                self.best_move_label.setText(san)
+
+                if self.search_board.is_kingside_castling(
+                    result.move
+                ):
+
+                    tooltip = "Kingside castle"
+
+                elif self.search_board.is_queenside_castling(
+                    result.move
+                ):
+
+                    tooltip = "Queenside castle"
+
+                else:
+
+                    tooltip = result.move.uci()
+
+                self.best_move_label.setToolTip(
+                    tooltip
+                )
+
+                self.best_move_changed.emit(
+                    result.move
+                )
+
+        if result.score is not None:
+
+            self.evaluation_label.setText(
+                self.format_score(result.score)
+            )
+
+            self.evaluation_label.setToolTip(
+                "Engine search evaluation"
+            )
+
+            self.evaluation_changed.emit(
+                result.score
+            )
+
+        stats = []
+
+        if result.depth is not None:
+
+            stats.append(
+                f"d{result.depth}"
+            )
+
+        if result.simulations is not None:
+
+            stats.append(
+                f"{self.format_number(result.simulations)} sim"
+            )
+
+            stats.append(
+                f"{self.format_number(result.simulations_per_second)} sim/s"
+            )
+
+        elif result.nodes is not None:
+
+            stats.append(
+                f"{self.format_number(result.nodes)} nodes"
+            )
+
+            stats.append(
+                f"{self.format_number(result.nps)} n/s"
+            )
+
+        stats.append(
+            f"{result.elapsed_time:.1f}s"
+        )
+
+        self.statistics_label.setText(
+            " · ".join(stats)
+        )
+
+        if result.pv_san:
+
+            self.pv_label.setText(
+                result.pv_san
+            )
+
+    @Slot(int, object)
+    def on_iteration(
+        self,
+        search_id,
+        result
+    ):
+
+        if search_id != self.active_search_id:
             return
 
-        self.update_move(result.move)
+        self.update_result(result)
 
-        self.update_score(result.score)
+    @Slot(int, object)
+    def on_result(
+        self,
+        search_id,
+        result
+    ):
 
-        self.update_statistics(
-            result.depth,
-            result.nodes,
-            result.elapsed_time
-        )
+        if search_id != self.active_search_id:
+            return
 
-        self.pv_label.setText(
-            result.pv_san or "-"
-        )
+        if result.depth == 0 or result.move is None:
+
+            self.clear_results()
+
+            self.update_static_evaluation()
+
+        else:
+
+            self.update_result(result)
 
         messages = {
             "timeout": "Ready",
             "cancelled": "Stopped",
+            "completed": "Ready",
+            "max_depth": "Ready",
             "mate_found": "Mate",
-            "game_over": "Game over",
-            "max_depth": "Ready"
+            "game_over": "Game over"
         }
 
         self.status_label.setText(
@@ -640,7 +656,11 @@ class AnalysisPanel(QWidget):
         )
 
     @Slot(int, str)
-    def on_error(self, search_id, message):
+    def on_error(
+        self,
+        search_id,
+        message
+    ):
 
         if search_id != self.active_search_id:
             return
@@ -658,9 +678,16 @@ class AnalysisPanel(QWidget):
             return
 
         self.worker = None
+
         self.active_search_id = None
 
         worker.deleteLater()
+
+        if self.status_label.text() == "Stopping":
+
+            self.status_label.setText(
+                "Stopped"
+            )
 
         self.update_buttons()
 
@@ -677,6 +704,7 @@ class AnalysisPanel(QWidget):
         self.active_search_id = None
 
         if self.worker is None:
+
             return True
 
         self.worker.cancel()

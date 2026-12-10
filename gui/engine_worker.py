@@ -1,4 +1,3 @@
-import chess
 import multiprocessing as mp
 
 from threading import Event
@@ -17,11 +16,12 @@ class EngineWorker(QThread):
 
     def __init__(
         self,
-        board: chess.Board,
-        search_id: int = 0,
-        time_limit: float = 3.0,
-        max_depth: int = 64,
-        parent=None
+        board,
+        search_id=0,
+        time_limit=3.0,
+        max_depth=64,
+        parent=None,
+        engine_id="alpha_beta"
     ):
 
         super().__init__(parent)
@@ -31,6 +31,8 @@ class EngineWorker(QThread):
         self.search_id = search_id
         self.time_limit = time_limit
         self.max_depth = max_depth
+
+        self.engine_id = engine_id
 
         self.cancel_event = Event()
 
@@ -43,8 +45,10 @@ class EngineWorker(QThread):
         context = mp.get_context("spawn")
 
         process = None
+
         receiver = None
         sender = None
+
         received_result = False
 
         try:
@@ -62,13 +66,12 @@ class EngineWorker(QThread):
                     self.time_limit,
                     self.max_depth,
                     process_cancel,
-                    sender
+                    sender,
+                    self.engine_id
                 ),
                 daemon=True
             )
 
-            # Respetar cancelaciones anteriores
-            # al inicio del proceso
             if self.cancel_event.is_set():
 
                 process_cancel.set()
@@ -76,13 +79,13 @@ class EngineWorker(QThread):
             process.start()
 
             sender.close()
+
             sender = None
 
             cancellation_time = None
 
             while True:
 
-                # Comunicar la cancelacion al proceso
                 if self.cancel_event.is_set():
 
                     process_cancel.set()
@@ -91,7 +94,6 @@ class EngineWorker(QThread):
 
                         cancellation_time = monotonic()
 
-                # Recibir resultados sin ocupar la CPU
                 if receiver.poll(0.01):
 
                     try:
@@ -135,7 +137,6 @@ class EngineWorker(QThread):
 
                     break
 
-                # Limite de seguridad al cancelar
                 if cancellation_time is not None:
 
                     if monotonic() - cancellation_time > 2:
@@ -149,7 +150,7 @@ class EngineWorker(QThread):
 
                 self.error_occurred.emit(
                     self.search_id,
-                    "Engine process exited without a result."
+                    "Engine exited without a result"
                 )
 
         except Exception as error:
@@ -161,7 +162,6 @@ class EngineWorker(QThread):
 
         finally:
 
-            # Garantizar que no quedan procesos activos
             if process is not None:
 
                 if process.pid is not None:
@@ -171,11 +171,13 @@ class EngineWorker(QThread):
                     if process.is_alive():
 
                         process.terminate()
+
                         process.join(timeout=0.2)
 
                     if process.is_alive():
 
                         process.kill()
+
                         process.join()
 
                 process.close()

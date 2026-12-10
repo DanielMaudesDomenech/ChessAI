@@ -1,4 +1,4 @@
-from engine.timed_search import TimedSearchEngine
+from engine.engine_manager import EngineManager
 
 
 def run_engine_search(
@@ -6,12 +6,15 @@ def run_engine_search(
     time_limit,
     max_depth,
     cancel_event,
-    connection
+    connection,
+    engine_id="alpha_beta"
 ):
 
     try:
 
-        engine = TimedSearchEngine()
+        engine = EngineManager.create_engine(
+            engine_id
+        )
 
         def on_iteration(result):
 
