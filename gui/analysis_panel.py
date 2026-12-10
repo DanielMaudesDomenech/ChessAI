@@ -1,6 +1,6 @@
 import chess
 
-from PySide6.QtCore import Slot, Signal, QTimer
+from PySide6.QtCore import Signal, QTimer
 
 from PySide6.QtWidgets import (
     QWidget,
@@ -8,14 +8,20 @@ from PySide6.QtWidgets import (
     QPushButton,
     QComboBox,
     QVBoxLayout,
-    QHBoxLayout
+    QHBoxLayout,
+    QScrollArea
 )
 
 from engine.evaluation import MATE_SCORE
 from engine.tapered_evaluation import TaperedEvaluator
 from engine.engine_manager import EngineManager
 
-from gui.engine_worker import EngineWorker
+from gui.engine_session_worker import (
+    EngineSessionWorker
+)
+
+from gui.engine_selector import EngineSelector
+from gui.engine_result_row import EngineResultRow
 from gui.theme import Theme
 
 
@@ -24,23 +30,37 @@ class AnalysisPanel(QWidget):
     best_move_changed = Signal(object)
     evaluation_changed = Signal(object)
 
-    def __init__(
-        self,
-        board_provider,
-        parent=None
-    ):
+    static_evaluation_changed = Signal(object)
+
+    engine_move_changed = Signal(str, object)
+    engine_evaluation_changed = Signal(str, object)
+
+    def __init__(self, board_provider, parent=None):
 
         super().__init__(parent)
 
         self.board_provider = board_provider
 
-        self.worker = None
-        self.search_board = None
+        self.sessions = {}
+
+        self.ready_engines = set()
+        self.closing_engines = set()
+        self.failed_engines = set()
+
+        self.active_searches = {}
+        self.search_ids = {}
+        self.search_boards = {}
+
+        self.results = {}
+        self.rows = {}
+
+        self.pending = set()
 
         self.next_search_id = 0
-        self.active_search_id = None
 
-        self.pending_analysis = False
+        self.static_score = 0
+
+        self.shutting_down = False
 
         self.analysis_timer = QTimer(self)
 
@@ -52,33 +72,31 @@ class AnalysisPanel(QWidget):
 
         self.build_ui()
 
-        self.clear_results()
-
+        self.update_visible_engines()
         self.update_buttons()
+
+        QTimer.singleShot(
+            0,
+            self.initialize_selected_engines
+        )
 
     def build_ui(self):
 
         layout = QVBoxLayout(self)
 
-        layout.setContentsMargins(
-            0, 0, 0, 0
-        )
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
 
-        layout.setSpacing(6)
-
-        # Engine controls
+        # Engine selection
         controls = QHBoxLayout()
 
         controls.setSpacing(4)
 
-        self.engine_selector = QComboBox()
+        self.engine_selector = EngineSelector()
 
-        for engine in EngineManager.get_engines():
-
-            self.engine_selector.addItem(
-                engine.name,
-                engine.engine_id
-            )
+        controls.addWidget(
+            self.engine_selector, 1
+        )
 
         self.time_selector = QComboBox()
 
@@ -93,20 +111,16 @@ class AnalysisPanel(QWidget):
 
         self.time_selector.setCurrentIndex(2)
 
+        controls.addWidget(
+            self.time_selector
+        )
+
         self.auto_button = QPushButton("Auto")
 
         self.auto_button.setCheckable(True)
 
         self.auto_button.setToolTip(
-            "Automatic analysis after every move"
-        )
-
-        controls.addWidget(
-            self.engine_selector, 1
-        )
-
-        controls.addWidget(
-            self.time_selector
+            "Analyze automatically after each move"
         )
 
         controls.addWidget(
@@ -115,23 +129,32 @@ class AnalysisPanel(QWidget):
 
         layout.addLayout(controls)
 
-        # Evaluation and best move
-        score_layout = QHBoxLayout()
+        # Reference evaluation
+        summary = QHBoxLayout()
 
         self.evaluation_label = QLabel("-")
 
         self.evaluation_label.setStyleSheet(
-            "font-size: 15px;"
+            "font-size: 13px;"
             "font-weight: bold;"
         )
 
-        self.best_move_label = QLabel("-")
+        self.reference_label = QLabel("Instant")
 
-        self.best_move_label.setStyleSheet(
-            f"color: {Theme.ACCENT};"
-            "font-size: 12px;"
-            "font-weight: bold;"
+        self.reference_label.setStyleSheet(
+            f"color: {Theme.SECONDARY_TEXT};"
+            "font-size: 10px;"
         )
+
+        summary.addWidget(
+            self.evaluation_label
+        )
+
+        summary.addWidget(
+            self.reference_label
+        )
+
+        summary.addStretch()
 
         self.status_label = QLabel("Ready")
 
@@ -140,54 +163,52 @@ class AnalysisPanel(QWidget):
             "font-size: 10px;"
         )
 
-        score_layout.addWidget(
-            self.evaluation_label
-        )
-
-        score_layout.addWidget(
-            self.best_move_label
-        )
-
-        score_layout.addStretch()
-
-        score_layout.addWidget(
+        summary.addWidget(
             self.status_label
         )
 
-        layout.addLayout(score_layout)
+        layout.addLayout(summary)
 
-        # Compact statistics
-        self.statistics_label = QLabel("-")
+        # Engine results
+        self.scroll_area = QScrollArea()
 
-        self.statistics_label.setStyleSheet(
-            f"color: {Theme.SECONDARY_TEXT};"
-            "font-size: 10px;"
+        self.scroll_area.setWidgetResizable(True)
+
+        self.scroll_area.setFrameShape(
+            QScrollArea.Shape.NoFrame
         )
 
-        self.statistics_label.setWordWrap(True)
+        self.scroll_area.setMaximumHeight(300)
 
-        layout.addWidget(
-            self.statistics_label
+        self.results_widget = QWidget()
+
+        self.results_layout = QVBoxLayout(
+            self.results_widget
         )
 
-        # Principal variation
-        self.pv_label = QLabel("-")
-
-        self.pv_label.setWordWrap(True)
-
-        self.pv_label.setStyleSheet(
-            f"background: {Theme.BUTTON};"
-            f"color: {Theme.TEXT};"
-            "padding: 5px;"
-            "border-radius: 3px;"
-            "font-size: 11px;"
+        self.results_layout.setContentsMargins(
+            0, 0, 0, 0
         )
 
-        layout.addWidget(
-            self.pv_label
+        self.results_layout.setSpacing(0)
+
+        for info in EngineManager.get_engines():
+
+            row = EngineResultRow(info)
+
+            self.rows[info.engine_id] = row
+
+            self.results_layout.addWidget(row)
+
+        self.results_layout.addStretch()
+
+        self.scroll_area.setWidget(
+            self.results_widget
         )
 
-        # Single search button
+        layout.addWidget(self.scroll_area)
+
+        # Analyze / Stop
         self.analyze_button = QPushButton(
             "Analyze"
         )
@@ -196,69 +217,192 @@ class AnalysisPanel(QWidget):
             self.analyze_button
         )
 
-        # Connections
-        self.analyze_button.clicked.connect(
-            self.toggle_analysis
+        self.engine_selector.selection_changed.connect(
+            self.selection_changed
         )
 
         self.auto_button.toggled.connect(
             self.auto_changed
         )
 
-        self.engine_selector.currentIndexChanged.connect(
-            self.engine_changed
+        self.analyze_button.clicked.connect(
+            self.toggle_analysis
         )
 
-    @staticmethod
-    def format_score(score):
+    def selected_engines(self):
 
-        if score is None:
-            return "-"
+        return self.engine_selector.selected_engines()
 
-        if abs(score) >= MATE_SCORE - 1000:
+    def initialize_selected_engines(self):
 
-            plies = MATE_SCORE - abs(score)
+        if self.shutting_down:
+            return
 
-            moves = max(
-                0,
-                (plies + 1) // 2
+        for engine_id in self.selected_engines():
+
+            self.open_session(engine_id)
+
+        self.update_status()
+
+    def open_session(self, engine_id):
+
+        if self.shutting_down:
+            return
+
+        if engine_id in self.sessions:
+            return
+
+        if engine_id in self.failed_engines:
+            return
+
+        session = EngineSessionWorker(
+            engine_id,
+            parent=self
+        )
+
+        self.sessions[engine_id] = session
+
+        session.ready.connect(
+            self.on_session_ready
+        )
+
+        session.iteration_ready.connect(
+            self.on_iteration
+        )
+
+        session.result_ready.connect(
+            self.on_result
+        )
+
+        session.search_finished.connect(
+            self.on_search_finished
+        )
+
+        session.error_occurred.connect(
+            self.on_error
+        )
+
+        session.finished.connect(
+            self.on_session_closed
+        )
+
+        self.rows[engine_id].set_status(
+            "Loading..."
+        )
+
+        session.start()
+
+    def close_session(self, engine_id):
+
+        session = self.sessions.get(
+            engine_id
+        )
+
+        if session is None:
+            return
+
+        self.closing_engines.add(
+            engine_id
+        )
+
+        self.ready_engines.discard(
+            engine_id
+        )
+
+        self.pending.discard(engine_id)
+
+        self.search_ids.pop(
+            engine_id, None
+        )
+
+        session.close_session()
+
+    def on_session_ready(self, engine_id):
+
+        if self.shutting_down:
+            return
+
+        if engine_id in self.closing_engines:
+            return
+
+        if engine_id not in self.selected_engines():
+            return
+
+        self.ready_engines.add(
+            engine_id
+        )
+
+        self.rows[engine_id].set_status(
+            "Ready"
+        )
+
+        self.run_pending_analysis()
+
+    def on_session_closed(self):
+
+        session = self.sender()
+
+        engine_id = session.engine_id
+
+        if self.sessions.get(engine_id) is not session:
+            return
+
+        was_closing = (
+            engine_id in self.closing_engines
+        )
+
+        self.sessions.pop(
+            engine_id, None
+        )
+
+        self.ready_engines.discard(engine_id)
+        self.closing_engines.discard(engine_id)
+
+        self.active_searches.pop(
+            engine_id, None
+        )
+
+        self.search_ids.pop(
+            engine_id, None
+        )
+
+        self.search_boards.pop(
+            engine_id, None
+        )
+
+        session.deleteLater()
+
+        if self.shutting_down:
+            return
+
+        if (
+            was_closing
+            and engine_id in self.selected_engines()
+        ):
+
+            self.open_session(engine_id)
+
+        self.update_status()
+
+    def update_visible_engines(self):
+
+        selected = self.selected_engines()
+
+        for engine_id, row in self.rows.items():
+
+            row.setVisible(
+                engine_id in selected
             )
 
-            sign = "+" if score > 0 else "-"
+        count = len(selected)
 
-            return f"{sign}M{moves}"
+        self.scroll_area.setVisible(
+            count > 0
+        )
 
-        return f"{score / 100:+.2f}"
-
-    @staticmethod
-    def format_number(number):
-
-        if number is None:
-            return "-"
-
-        if number >= 1000000:
-
-            return f"{number / 1000000:.1f}M"
-
-        if number >= 1000:
-
-            return f"{number / 1000:.1f}k"
-
-        return str(number)
-
-    def clear_results(self):
-
-        self.best_move_changed.emit(None)
-
-        self.best_move_label.setText("-")
-
-        self.best_move_label.setToolTip("")
-
-        self.statistics_label.setText("-")
-
-        self.pv_label.setText("-")
-
-        self.status_label.setToolTip("")
+        self.scroll_area.setFixedHeight(
+            min(300, count * 88)
+        )
 
     def update_static_evaluation(self):
 
@@ -270,80 +414,244 @@ class AnalysisPanel(QWidget):
 
             if outcome.winner == chess.WHITE:
 
-                score = MATE_SCORE
+                self.static_score = MATE_SCORE
 
             elif outcome.winner == chess.BLACK:
 
-                score = -MATE_SCORE
+                self.static_score = -MATE_SCORE
 
             else:
 
-                score = 0
+                self.static_score = 0
 
         else:
 
-            score = TaperedEvaluator.evaluate(
-                board
+            self.static_score = (
+                TaperedEvaluator.evaluate(board)
             )
 
-        self.evaluation_label.setText(
-            self.format_score(score)
+        self.static_evaluation_changed.emit(
+            self.static_score
         )
 
-        self.evaluation_label.setToolTip(
-            "Instant position evaluation"
+        self.update_reference()
+
+        return self.static_score
+
+    def update_reference(self):
+
+        score = self.static_score
+
+        move = None
+
+        reference = "Instant"
+
+        color = Theme.SECONDARY_TEXT
+
+        selected = self.selected_engines()
+
+        if selected:
+
+            engine_id = selected[0]
+
+            result = self.results.get(
+                engine_id
+            )
+
+            if result is not None:
+
+                info = EngineManager.get_info(
+                    engine_id
+                )
+
+                if result.score is not None:
+
+                    score = result.score
+
+                    reference = info.name
+                    color = info.color
+
+                move = result.move
+
+        self.evaluation_label.setText(
+            EngineResultRow.format_score(score)
+        )
+
+        self.reference_label.setText(
+            reference
+        )
+
+        self.reference_label.setStyleSheet(
+            f"color: {color};"
+            "font-size: 10px;"
         )
 
         self.evaluation_changed.emit(score)
 
-        return score
+        self.best_move_changed.emit(move)
 
     def update_buttons(self):
 
-        busy = self.worker is not None
+        busy = bool(
+            self.active_searches
+            or self.pending
+        )
 
-        pending = self.pending_analysis
+        selected = self.selected_engines()
 
         game_over = (
             self.board_provider().is_game_over()
         )
 
         self.analyze_button.setText(
-            "Stop"
-            if busy or pending
-            else "Analyze"
-        )
-
-        stopping = (
-            busy
-            and self.worker.cancel_event.is_set()
-            and not pending
+            "Stop" if busy else "Analyze"
         )
 
         self.analyze_button.setEnabled(
-            not stopping
-            and (busy or pending or not game_over)
+            not self.shutting_down
+            and (
+                busy
+                or (
+                    bool(selected)
+                    and not game_over
+                )
+            )
         )
 
         self.time_selector.setEnabled(
             not busy
         )
 
-    @Slot()
-    def toggle_analysis(self):
+    def update_status(self):
 
-        if (
-            self.worker is not None
-            or self.pending_analysis
-        ):
+        selected = set(
+            self.selected_engines()
+        )
 
-            self.stop_analysis()
+        loading = (
+            selected
+            - self.ready_engines
+            - self.failed_engines
+        )
+
+        if self.active_searches:
+
+            self.status_label.setText(
+                "Searching"
+            )
+
+        elif loading:
+
+            self.status_label.setText(
+                "Loading..."
+            )
+
+        elif self.pending:
+
+            self.status_label.setText(
+                "Waiting"
+            )
+
+        elif self.board_provider().is_game_over():
+
+            self.status_label.setText(
+                "Game over"
+            )
+
+        elif not selected:
+
+            self.status_label.setText(
+                "Instant"
+            )
+
+        elif selected & self.failed_engines:
+
+            self.status_label.setText(
+                "Engine error"
+            )
 
         else:
 
-            self.start_analysis()
+            self.status_label.setText(
+                "Ready"
+            )
 
-    @Slot(bool)
+        self.update_buttons()
+
+    def clear_engine(self, engine_id):
+
+        self.results.pop(
+            engine_id, None
+        )
+
+        self.rows[engine_id].clear()
+
+        if engine_id in self.failed_engines:
+
+            self.rows[engine_id].set_status(
+                "Error"
+            )
+
+        elif engine_id not in self.ready_engines:
+
+            self.rows[engine_id].set_status(
+                "Loading..."
+            )
+
+        self.engine_move_changed.emit(
+            engine_id, None
+        )
+
+    def selection_changed(self, selected):
+
+        selected = set(selected)
+
+        for engine_id in self.rows:
+
+            if engine_id not in selected:
+
+                self.failed_engines.discard(
+                    engine_id
+                )
+
+                self.pending.discard(
+                    engine_id
+                )
+
+                self.close_session(
+                    engine_id
+                )
+
+                self.clear_engine(
+                    engine_id
+                )
+
+        for engine_id in selected:
+
+            self.open_session(engine_id)
+
+        self.update_visible_engines()
+
+        if (
+            self.auto_button.isChecked()
+            and not self.board_provider().is_game_over()
+        ):
+
+            for engine_id in selected:
+
+                if (
+                    engine_id not in self.results
+                    and engine_id not in self.active_searches
+                    and engine_id not in self.failed_engines
+                ):
+
+                    self.pending.add(engine_id)
+
+            self.analysis_timer.start(150)
+
+        self.update_reference()
+        self.update_status()
+
     def auto_changed(self, enabled):
 
         if enabled:
@@ -354,359 +662,359 @@ class AnalysisPanel(QWidget):
 
             self.stop_analysis()
 
-    @Slot(int)
-    def engine_changed(self, index):
+    def cancel_active_searches(self):
 
-        self.position_changed()
+        for engine_id, search_id in list(
+            self.active_searches.items()
+        ):
 
-    @Slot()
+            session = self.sessions.get(
+                engine_id
+            )
+
+            if session is not None:
+
+                session.cancel(search_id)
+
     def position_changed(self):
-
-        self.active_search_id = None
-
-        self.pending_analysis = False
 
         self.analysis_timer.stop()
 
-        if self.worker is not None:
+        self.pending.clear()
 
-            self.worker.cancel()
+        self.search_ids.clear()
 
-        self.clear_results()
+        self.cancel_active_searches()
+
+        for engine_id in self.rows:
+
+            self.clear_engine(engine_id)
 
         self.update_static_evaluation()
 
-        board = self.board_provider()
+        if (
+            self.auto_button.isChecked()
+            and not self.board_provider().is_game_over()
+        ):
 
-        if board.is_game_over():
-
-            self.status_label.setText(
-                "Game over"
-            )
-
-        elif self.auto_button.isChecked():
-
-            self.pending_analysis = True
-
-            self.status_label.setText(
-                "Waiting"
+            self.pending.update(
+                engine_id
+                for engine_id in self.selected_engines()
+                if engine_id not in self.failed_engines
             )
 
             self.analysis_timer.start(150)
 
+        self.update_status()
+
+    def toggle_analysis(self):
+
+        if self.active_searches or self.pending:
+
+            self.stop_analysis()
+
         else:
 
-            self.status_label.setText(
-                "Ready"
-            )
+            self.start_analysis()
 
-        self.update_buttons()
-
-    @Slot()
-    def run_pending_analysis(self):
-
-        if not self.pending_analysis:
-            return
-
-        if not self.auto_button.isChecked():
-            return
-
-        if self.worker is not None:
-            return
-
-        self.pending_analysis = False
-
-        self.start_analysis()
-
-    @Slot()
     def start_analysis(self):
 
-        if self.worker is not None:
+        if self.board_provider().is_game_over():
             return
 
-        self.pending_analysis = False
+        for engine_id in self.selected_engines():
 
-        self.analysis_timer.stop()
-
-        self.search_board = (
-            self.board_provider().copy()
-        )
-
-        self.clear_results()
-
-        self.update_static_evaluation()
-
-        if self.search_board.is_game_over():
-
-            self.status_label.setText(
-                "Game over"
+            self.failed_engines.discard(
+                engine_id
             )
 
-            self.update_buttons()
+            self.open_session(engine_id)
+
+            self.pending.add(engine_id)
+
+        self.run_pending_analysis()
+
+    def run_pending_analysis(self):
+
+        if self.shutting_down:
+            return
+
+        selected = set(
+            self.selected_engines()
+        )
+
+        self.pending.intersection_update(
+            selected
+        )
+
+        self.pending.difference_update(
+            self.failed_engines
+        )
+
+        if self.board_provider().is_game_over():
+
+            self.pending.clear()
+
+            self.update_status()
 
             return
+
+        for engine_id in self.selected_engines():
+
+            if engine_id not in self.pending:
+                continue
+
+            if engine_id not in self.ready_engines:
+                continue
+
+            if engine_id in self.active_searches:
+                continue
+
+            if engine_id in self.closing_engines:
+                continue
+
+            self.pending.discard(engine_id)
+
+            self.start_engine(engine_id)
+
+        self.update_status()
+
+    def start_engine(self, engine_id):
+
+        session = self.sessions.get(
+            engine_id
+        )
+
+        if session is None:
+            return
+
+        board = self.board_provider().copy()
+
+        self.clear_engine(engine_id)
 
         self.next_search_id += 1
 
-        self.active_search_id = (
-            self.next_search_id
+        search_id = self.next_search_id
+
+        self.search_ids[engine_id] = (
+            search_id
         )
 
-        engine_id = (
-            self.engine_selector.currentData()
+        self.active_searches[engine_id] = (
+            search_id
         )
 
-        time_limit = (
+        self.search_boards[engine_id] = (
+            board
+        )
+
+        accepted = session.submit(
+            search_id,
+            board,
             self.time_selector.currentData()
         )
 
-        self.worker = EngineWorker(
-            board=self.search_board,
-            search_id=self.active_search_id,
-            time_limit=time_limit,
-            engine_id=engine_id,
-            parent=self
+        if not accepted:
+
+            self.active_searches.pop(
+                engine_id, None
+            )
+
+            self.search_ids.pop(
+                engine_id, None
+            )
+
+            self.pending.add(engine_id)
+
+            return
+
+        self.rows[engine_id].set_status(
+            "Searching..."
         )
 
-        self.worker.iteration_ready.connect(
-            self.on_iteration
-        )
+        self.update_reference()
 
-        self.worker.result_ready.connect(
-            self.on_result
-        )
-
-        self.worker.error_occurred.connect(
-            self.on_error
-        )
-
-        self.worker.finished.connect(
-            self.on_finished
-        )
-
-        self.status_label.setText(
-            "Searching"
-        )
-
-        self.update_buttons()
-
-        self.worker.start()
-
-    @Slot()
     def stop_analysis(self):
-
-        self.pending_analysis = False
 
         self.analysis_timer.stop()
 
-        if self.worker is not None:
+        self.pending.clear()
 
-            self.worker.cancel()
+        self.cancel_active_searches()
 
-            self.status_label.setText(
-                "Stopping"
-            )
+        self.update_status()
 
-        else:
+    def valid_result(self, engine_id, search_id):
 
-            self.status_label.setText(
-                "Stopped"
-            )
+        return (
+            not self.shutting_down
+            and engine_id in self.selected_engines()
+            and self.search_ids.get(engine_id)
+            == search_id
+        )
 
-        self.update_buttons()
+    def update_result(self, engine_id, result):
 
-    def update_result(self, result):
+        board = self.search_boards.get(
+            engine_id
+        )
 
-        if result.move is not None:
+        if board is None:
+            return
 
-            if result.move in self.search_board.legal_moves:
+        self.results[engine_id] = result
 
-                san = self.search_board.san(
-                    result.move
-                )
+        self.rows[engine_id].update_result(
+            board, result
+        )
 
-                self.best_move_label.setText(san)
-
-                if self.search_board.is_kingside_castling(
-                    result.move
-                ):
-
-                    tooltip = "Kingside castle"
-
-                elif self.search_board.is_queenside_castling(
-                    result.move
-                ):
-
-                    tooltip = "Queenside castle"
-
-                else:
-
-                    tooltip = result.move.uci()
-
-                self.best_move_label.setToolTip(
-                    tooltip
-                )
-
-                self.best_move_changed.emit(
-                    result.move
-                )
+        self.engine_move_changed.emit(
+            engine_id,
+            result.move
+        )
 
         if result.score is not None:
 
-            self.evaluation_label.setText(
-                self.format_score(result.score)
-            )
-
-            self.evaluation_label.setToolTip(
-                "Engine search evaluation"
-            )
-
-            self.evaluation_changed.emit(
+            self.engine_evaluation_changed.emit(
+                engine_id,
                 result.score
             )
 
-        stats = []
+        self.update_reference()
 
-        if result.depth is not None:
+    def on_iteration(self, search_id, result):
 
-            stats.append(
-                f"d{result.depth}"
-            )
+        engine_id = result.engine_id
 
-        if result.simulations is not None:
+        if not self.valid_result(
+            engine_id, search_id
+        ):
 
-            stats.append(
-                f"{self.format_number(result.simulations)} sim"
-            )
+            return
 
-            stats.append(
-                f"{self.format_number(result.simulations_per_second)} sim/s"
-            )
-
-        elif result.nodes is not None:
-
-            stats.append(
-                f"{self.format_number(result.nodes)} nodes"
-            )
-
-            stats.append(
-                f"{self.format_number(result.nps)} n/s"
-            )
-
-        stats.append(
-            f"{result.elapsed_time:.1f}s"
+        self.update_result(
+            engine_id, result
         )
 
-        self.statistics_label.setText(
-            " · ".join(stats)
-        )
+    def on_result(self, search_id, result):
 
-        if result.pv_san:
+        engine_id = result.engine_id
 
-            self.pv_label.setText(
-                result.pv_san
+        if not self.valid_result(
+            engine_id, search_id
+        ):
+
+            return
+
+        if (
+            result.move is not None
+            and result.depth != 0
+        ):
+
+            self.update_result(
+                engine_id, result
             )
 
-    @Slot(int, object)
-    def on_iteration(
-        self,
-        search_id,
-        result
-    ):
+        elif engine_id not in self.results:
 
-        if search_id != self.active_search_id:
-            return
-
-        self.update_result(result)
-
-    @Slot(int, object)
-    def on_result(
-        self,
-        search_id,
-        result
-    ):
-
-        if search_id != self.active_search_id:
-            return
-
-        if result.depth == 0 or result.move is None:
-
-            self.clear_results()
-
-            self.update_static_evaluation()
-
-        else:
-
-            self.update_result(result)
-
-        messages = {
-            "timeout": "Ready",
-            "cancelled": "Stopped",
-            "completed": "Ready",
-            "max_depth": "Ready",
-            "mate_found": "Mate",
-            "game_over": "Game over"
-        }
-
-        self.status_label.setText(
-            messages.get(
-                result.stop_reason,
-                result.stop_reason
-            )
-        )
-
-    @Slot(int, str)
-    def on_error(
-        self,
-        search_id,
-        message
-    ):
-
-        if search_id != self.active_search_id:
-            return
-
-        self.status_label.setText("Error")
-
-        self.status_label.setToolTip(message)
-
-    @Slot()
-    def on_finished(self):
-
-        worker = self.sender()
-
-        if worker is not self.worker:
-            return
-
-        self.worker = None
-
-        self.active_search_id = None
-
-        worker.deleteLater()
-
-        if self.status_label.text() == "Stopping":
-
-            self.status_label.setText(
+            self.rows[engine_id].set_status(
                 "Stopped"
+                if result.stop_reason == "cancelled"
+                else "No completed search"
             )
 
-        self.update_buttons()
+    def on_search_finished(self, search_id):
 
-        if self.pending_analysis:
+        engine_id = None
 
-            self.analysis_timer.start(150)
+        for current_engine, active_id in (
+            self.active_searches.items()
+        ):
 
-    def shutdown(self):
+            if active_id == search_id:
 
-        self.pending_analysis = False
+                engine_id = current_engine
 
+                break
+
+        if engine_id is None:
+            return
+
+        self.active_searches.pop(
+            engine_id, None
+        )
+
+        self.search_ids.pop(
+            engine_id, None
+        )
+
+        self.search_boards.pop(
+            engine_id, None
+        )
+
+        if engine_id not in self.results:
+
+            if engine_id not in self.failed_engines:
+
+                self.rows[engine_id].set_status(
+                    "Ready"
+                )
+
+        self.run_pending_analysis()
+
+    def on_error(self, search_id, message):
+
+        session = self.sender()
+
+        engine_id = session.engine_id
+
+        if self.sessions.get(engine_id) is not session:
+            return
+
+        if engine_id in self.closing_engines:
+            return
+
+        self.failed_engines.add(engine_id)
+
+        self.ready_engines.discard(engine_id)
+
+        self.pending.discard(engine_id)
+
+        self.active_searches.pop(
+            engine_id, None
+        )
+
+        self.search_ids.pop(
+            engine_id, None
+        )
+
+        self.rows[engine_id].set_status(
+            "Error"
+        )
+
+        self.rows[engine_id].setToolTip(
+            message
+        )
+
+        self.update_status()
+
+    def begin_shutdown(self):
+        self.shutting_down = True
         self.analysis_timer.stop()
+        self.pending.clear()
+        self.search_ids.clear()
 
-        self.active_search_id = None
+        self.auto_button.setEnabled(False)
+        self.analyze_button.setEnabled(False)
+        self.engine_selector.setEnabled(False)
+        self.time_selector.setEnabled(False)
+        self.status_label.setText("Closing...")
 
-        if self.worker is None:
+        for session in list(self.sessions.values()):
+            session.close_session()
 
-            return True
-
-        self.worker.cancel()
-
-        return self.worker.wait(3000)
+    def is_shutdown_complete(self):
+        return not any(
+            session.isRunning()
+            for session in self.sessions.values()
+        )

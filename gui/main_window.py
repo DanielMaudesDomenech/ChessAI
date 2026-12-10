@@ -1,6 +1,6 @@
 import chess
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 
 from PySide6.QtGui import (
     QShortcut,
@@ -32,6 +32,9 @@ class MainWindow(QMainWindow):
     def __init__(self):
 
         super().__init__()
+
+        self.closing = False
+        self.shutdown_complete = False
 
         self.setWindowTitle("ChessAI")
 
@@ -102,6 +105,23 @@ class MainWindow(QMainWindow):
         )
 
         self.tabs.setCurrentIndex(1)
+
+        self.exit_button = QPushButton("Exit")
+
+        self.exit_button.setFixedWidth(55)
+
+        self.exit_button.setToolTip(
+            "Close ChessAI and release engine resources (Ctrl+Q)"
+        )
+
+        self.exit_button.setShortcut("Ctrl+Q")
+
+        self.exit_button.clicked.connect(self.close)
+
+        self.tabs.setCornerWidget(
+        self.exit_button,
+        Qt.Corner.TopRightCorner
+        )
 
         root_layout.addWidget(self.tabs)
 
@@ -228,7 +248,7 @@ class MainWindow(QMainWindow):
 
         chart_header = QHBoxLayout()
 
-        chart_title = QLabel("Evaluation")
+        chart_title = QLabel("Static evaluation")
 
         chart_title.setObjectName(
             "sectionTitle"
@@ -479,7 +499,7 @@ class MainWindow(QMainWindow):
             self.evaluation_bar.set_score
         )
 
-        self.analysis_panel.evaluation_changed.connect(
+        self.analysis_panel.static_evaluation_changed.connect(
             self.evaluation_chart.record_score
         )
 
@@ -792,13 +812,29 @@ class MainWindow(QMainWindow):
                 "Load error",
                 str(error)
             )
-
+            
     def closeEvent(self, event):
+        if self.shutdown_complete:
+            event.accept()
+            return
 
-        if self.analysis_panel.shutdown():
+        event.ignore()
 
-            super().closeEvent(event)
+        if self.closing:
+            return
 
-        else:
+        self.closing = True
+        self.exit_button.setText("Closing...")
+        self.exit_button.setEnabled(False)
+        self.centralWidget().setEnabled(False)
+        self.analysis_panel.begin_shutdown()
 
-            event.ignore()
+        QTimer.singleShot(100, self.check_shutdown)
+
+    def check_shutdown(self):
+        if self.analysis_panel.is_shutdown_complete():
+            self.shutdown_complete = True
+            self.close()
+            return
+
+        QTimer.singleShot(100, self.check_shutdown)
