@@ -1,18 +1,17 @@
 class Theme:
 
-    # Colores del tablero
+    # Board
     LIGHT_SQUARE = "#A8B5C3"
     DARK_SQUARE = "#586779"
 
-    # Indicadores de la partida
     SELECTED_SQUARE = "#58D1FF"
     LAST_MOVE = "#7ED957"
     CHECK = "#FF5C5C"
     LEGAL_MOVE = "#16232E"
 
-    # Colores de la interfaz
+    # Interface
     BACKGROUND = "#121417"
-    PANEL = "#1B1F24"
+    PANEL = "#191D22"
     BUTTON = "#252B33"
     BORDER = "#303842"
 
@@ -20,119 +19,146 @@ class Theme:
     SECONDARY_TEXT = "#8995A3"
 
     ACCENT = "#58D1FF"
+    SUCCESS = "#7ED957"
+    ERROR = "#FF5C5C"
 
-    # Estilo general de la aplicación
+    # Engine colors
+    MINIMAX = "#8995A3"
+    ALPHA_BETA = "#58D1FF"
+    MCTS = "#BBA3F5"
+    NEURAL_MCTS = "#7ED957"
+    STOCKFISH = "#F0B66A"
+    LEELA = "#E879A9"
+
     STYLESHEET = f"""
-        QMainWindow, QWidget {{
+
+        QWidget {{
             background-color: {BACKGROUND};
             color: {TEXT};
-            font-family: "Inter", "DejaVu Sans";
-            font-size: 13px;
-        }}
-
-        QWidget#sidePanel {{
-            background-color: {PANEL};
-            border: 1px solid {BORDER};
-            border-radius: 10px;
+            font-family: "DejaVu Sans";
+            font-size: 11px;
         }}
 
         QLabel {{
             background: transparent;
-            color: {TEXT};
         }}
 
         QLabel#appTitle {{
-            font-size: 25px;
+            font-size: 16px;
             font-weight: bold;
         }}
 
         QLabel#subtitle {{
+            font-size: 10px;
             color: {SECONDARY_TEXT};
-            font-size: 11px;
-        }}
-
-        QLabel#statusLabel {{
-            color: {ACCENT};
-            font-size: 14px;
-            font-weight: bold;
-            padding: 8px;
         }}
 
         QLabel#sectionTitle {{
-            color: {SECONDARY_TEXT};
-            font-size: 11px;
+            font-size: 10px;
             font-weight: bold;
+            color: {SECONDARY_TEXT};
+        }}
+
+        QLabel#statusLabel {{
+            font-size: 11px;
+            padding: 3px;
+        }}
+
+        QWidget#sidePanel {{
+            background: {PANEL};
+            border: 1px solid {BORDER};
+            border-radius: 4px;
         }}
 
         QPushButton {{
-            background-color: {BUTTON};
-            color: {TEXT};
+            background: {BUTTON};
             border: 1px solid {BORDER};
-            border-radius: 6px;
-            padding: 9px;
+            border-radius: 3px;
+            padding: 5px 8px;
+            font-size: 11px;
         }}
 
         QPushButton:hover {{
-            background-color: #35414D;
             border-color: {ACCENT};
         }}
 
         QPushButton:pressed {{
-            background-color: #405365;
+            background: {BORDER};
+        }}
+
+        QPushButton:checked {{
+            background: #203E4D;
+            color: {ACCENT};
+            border-color: #305667;
         }}
 
         QPushButton:disabled {{
-            background-color: #1D2228;
             color: #505963;
-            border-color: #252B33;
         }}
 
         QPushButton#primaryButton {{
-            background-color: #203E4D;
+            background: #203E4D;
             color: {ACCENT};
-            font-weight: bold;
+            border-color: #305667;
         }}
 
-        QPushButton#primaryButton:hover {{
-            background-color: #2A5265;
-        }}
-
-        QTableWidget {{
-            background-color: {PANEL};
-            alternate-background-color: #222830;
-            color: {TEXT};
-            border: none;
-            gridline-color: transparent;
-            outline: none;
-        }}
-
-        QTableWidget::item {{
-            padding: 5px;
-        }}
-
-        QHeaderView::section {{
-            background-color: #252B33;
-            color: {SECONDARY_TEXT};
-            border: none;
-            padding: 7px;
+        QComboBox {{
+            background: {BUTTON};
+            border: 1px solid {BORDER};
+            border-radius: 3px;
+            padding: 4px 6px;
             font-size: 11px;
         }}
 
+        QComboBox QAbstractItemView {{
+            background: {PANEL};
+            selection-background-color: #203E4D;
+        }}
+
+        QTabWidget::pane {{
+            border: none;
+        }}
+
+        QTabBar::tab {{
+            color: {SECONDARY_TEXT};
+            padding: 6px 16px;
+            border-bottom: 2px solid transparent;
+        }}
+
+        QTabBar::tab:selected {{
+            color: {ACCENT};
+            border-bottom: 2px solid {ACCENT};
+        }}
+
+        QTableWidget {{
+            background: {PANEL};
+            alternate-background-color: {BACKGROUND};
+            border: none;
+            font-size: 11px;
+        }}
+
+        QHeaderView::section {{
+            background: {BUTTON};
+            color: {SECONDARY_TEXT};
+            border: none;
+            padding: 4px;
+            font-size: 10px;
+        }}
+
         QScrollBar:vertical {{
-            background-color: {PANEL};
+            background: transparent;
             width: 7px;
-            margin: 0px;
         }}
 
         QScrollBar::handle:vertical {{
-            background-color: #414B56;
+            background: #414B56;
+            min-height: 20px;
             border-radius: 3px;
-            min-height: 25px;
         }}
 
         QScrollBar::add-line:vertical,
         QScrollBar::sub-line:vertical {{
-            height: 0px;
+            height: 0;
         }}
 
         QScrollBar::add-page:vertical,
@@ -140,10 +166,29 @@ class Theme:
             background: transparent;
         }}
 
+        QSplitter::handle {{
+            background: {BORDER};
+        }}
+
         QToolTip {{
-            background-color: {PANEL};
+            background: {BUTTON};
             color: {TEXT};
             border: 1px solid {BORDER};
-            padding: 5px;
+            padding: 4px;
+            font-size: 10px;
         }}
+
+        QMenuBar {{
+            font-size: 11px;
+        }}
+
+        QMenu {{
+            background: {PANEL};
+            border: 1px solid {BORDER};
+        }}
+
+        QMenu::item:selected {{
+            background: #203E4D;
+        }}
+
     """
