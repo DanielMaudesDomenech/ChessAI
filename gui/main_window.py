@@ -1,10 +1,10 @@
 import chess
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QSize, QRectF, QPointF
 
 from PySide6.QtGui import (
     QShortcut,
-    QKeySequence
+    QKeySequence, QIcon, QPixmap, QPainter, QPen, QColor
 )
 
 from PySide6.QtWidgets import (
@@ -14,13 +14,16 @@ from PySide6.QtWidgets import (
     QPushButton,
     QHBoxLayout,
     QVBoxLayout,
-    QTabWidget,
+    QStackedWidget,
+    QButtonGroup,
     QSplitter,
     QFileDialog,
-    QMessageBox
+    QMessageBox,
+    QMenu, QToolButton
 )
 
 from gui.theme import Theme
+from gui.workspace import Workspace, WorkspaceBoard
 from gui.board_container import BoardContainer
 from gui.analysis_panel import AnalysisPanel
 from gui.history_panel import HistoryPanel
@@ -61,69 +64,123 @@ class MainWindow(QMainWindow):
         central = QWidget()
 
         root_layout = QVBoxLayout(central)
+        self.root_layout = root_layout
 
-        root_layout.setContentsMargins(
-            10, 4, 10, 8
-        )
+        root_layout.setContentsMargins(14, 12, 14, 10)
 
         root_layout.setSpacing(5)
 
         self.setCentralWidget(central)
 
-        # Navigation tabs
-        self.tabs = QTabWidget()
+        # Independent navigation bar; no native tab frame.
+        self.navigation_bar = QWidget(central)
+        self.navigation_bar.setFixedHeight(34)
+        navigation = QHBoxLayout(self.navigation_bar)
+        navigation.setContentsMargins(0, 0, 0, 0)
+        navigation.setSpacing(0)
 
-        self.tabs.setDocumentMode(True)
+        # Keep the existing currentIndex/currentChanged interface.
+        self.tabs = QStackedWidget(central)
+        self.tabs.addWidget(self.create_placeholder(
+            "Play", "Engine games will be added next."
+        ))
+        self.tabs.addWidget(self.create_analysis_view())
+        self.tabs.addWidget(self.create_placeholder(
+            "Compare", "Engine comparison and benchmarks."
+        ))
+        self.tabs.addWidget(self.create_placeholder(
+            "Training", "Neural networks and self-play."
+        ))
 
-        self.tabs.addTab(
-            self.create_placeholder(
-                "Play",
-                "Engine games will be added next."
-            ),
-            "Play"
-        )
+        self.navigation_group = QButtonGroup(self)
+        self.navigation_group.setExclusive(True)
+        for index, name in enumerate(("Play", "Analysis", "Compare", "Training")):
+            button = QPushButton(name, self.navigation_bar)
+            button.setCheckable(True)
+            button.setFixedHeight(32)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setStyleSheet(f"""
+                QPushButton {{
+                    background: transparent;
+                    color: {Theme.SECONDARY_TEXT};
+                    border: none;
+                    border-radius: 0px;
+                    border-bottom: 2px solid transparent;
+                    padding: 0px 16px;
+                }}
+                QPushButton:hover {{ color: {Theme.TEXT}; }}
+                QPushButton:checked {{
+                    color: {Theme.ACCENT};
+                    border-bottom: 2px solid {Theme.ACCENT};
+                }}
+                QPushButton:focus {{ border-top: 1px solid {Theme.BORDER}; }}
+            """)
+            self.navigation_group.addButton(button, index)
+            navigation.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.tabs.addTab(
-            self.create_analysis_view(),
-            "Analysis"
-        )
-
-        self.tabs.addTab(
-            self.create_placeholder(
-                "Compare",
-                "Engine comparison and benchmarks."
-            ),
-            "Compare"
-        )
-
-        self.tabs.addTab(
-            self.create_placeholder(
-                "Training",
-                "Neural networks and self-play."
-            ),
-            "Training"
-        )
-
+        self.navigation_group.idClicked.connect(self.tabs.setCurrentIndex)
+        self.tabs.currentChanged.connect(self.sync_navigation)
         self.tabs.setCurrentIndex(1)
+        self.sync_navigation(1)
+        navigation.addStretch()
 
-        self.exit_button = QPushButton("Exit")
-
-        self.exit_button.setFixedWidth(55)
-
-        self.exit_button.setToolTip(
-            "Close ChessAI and release engine resources (Ctrl+Q)"
-        )
-
-        self.exit_button.setShortcut("Ctrl+Q")
-
+        self.exit_button = QToolButton()
+        self.exit_button.setObjectName("exitButton")
+        self.exit_button.setFixedSize(32, 30)
+        self.exit_button.setIconSize(QSize(20, 20))
+        self.exit_button.setAccessibleName("Exit ChessAI")
+        self.exit_button.setToolTip("Close ChessAI safely (Ctrl+Q)")
+        self.exit_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.exit_button.setStyleSheet("""
+            QToolButton#exitButton { background: transparent; border: none; border-radius: 5px; }
+            QToolButton#exitButton:hover { background: #382126; }
+            QToolButton#exitButton:pressed { background: #502930; }
+            QToolButton#exitButton:disabled { background: transparent; }
+        """)
+        self.exit_button.setIcon(self.exit_icon())
+        
         self.exit_button.clicked.connect(self.close)
+        navigation.addWidget(self.exit_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.tabs.setCornerWidget(
-        self.exit_button,
-        Qt.Corner.TopRightCorner
-        )
+        self.exit_angle = 0
+        self.exit_timer = QTimer(self)
+        self.exit_timer.setInterval(80)
+        self.exit_timer.timeout.connect(self.animate_exit)
 
-        root_layout.addWidget(self.tabs)
+        root_layout.addWidget(self.navigation_bar)
+        root_layout.addWidget(self.tabs, 1)
+        self.workspace = Workspace(self, navigation)
+
+    def sync_navigation(self, index):
+        button = self.navigation_group.button(index)
+        if button is not None:
+            button.setChecked(True)
+
+    @staticmethod
+    def exit_icon(angle=None):
+        icon = QIcon()
+        for mode, color in [(QIcon.Mode.Normal, "#8995A3"),
+                            (QIcon.Mode.Active, "#F87171"),
+                            (QIcon.Mode.Disabled, "#8995A3")]:
+            pixmap = QPixmap(40, 40)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            pen = QPen(QColor(color), 3.2)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            if angle is None:
+                painter.drawArc(QRectF(8, 8, 24, 24), 130 * 16, 280 * 16)
+                painter.drawLine(QPointF(20, 4), QPointF(20, 19))
+            else:
+                painter.drawArc(QRectF(8, 8, 24, 24), angle * 16, 265 * 16)
+            painter.end()
+            icon.addPixmap(pixmap, mode)
+        return icon
+
+    def animate_exit(self):
+        self.exit_angle = (self.exit_angle + 30) % 360
+        self.exit_button.setIcon(self.exit_icon(self.exit_angle))
 
     def create_placeholder(self, title, description):
 
@@ -199,7 +256,7 @@ class MainWindow(QMainWindow):
             False
         )
 
-        self.board_container = BoardContainer()
+        self.board_container = WorkspaceBoard(BoardContainer())
 
         self.board = (
             self.board_container.chess_board
@@ -216,6 +273,7 @@ class MainWindow(QMainWindow):
         self.horizontal_splitter.addWidget(
             self.create_side_panel()
         )
+        self.horizontal_splitter.setCollapsible(1, True)
 
         self.horizontal_splitter.setStretchFactor(
             0, 1
@@ -248,7 +306,7 @@ class MainWindow(QMainWindow):
 
         chart_header = QHBoxLayout()
 
-        chart_title = QLabel("Static evaluation")
+        chart_title = QLabel("Engine evaluation")
 
         chart_title.setObjectName(
             "sectionTitle"
@@ -279,10 +337,22 @@ class MainWindow(QMainWindow):
         chart_layout.addWidget(
             self.evaluation_chart, 1
         )
+        self.curve_button = QPushButton("Curves")
+        self.curve_menu = QMenu(self.curve_button)
+        for engine_id, (name, color) in self.evaluation_chart.series.items():
+            action = self.curve_menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(True)
+            action.toggled.connect(
+                lambda checked, key=engine_id: self.evaluation_chart.set_series_visible(key, checked)
+            )
+        self.curve_button.setMenu(self.curve_menu)
+        chart_header.insertWidget(chart_header.count() - 1, self.curve_button)
 
         self.vertical_splitter.addWidget(
             self.chart_container
         )
+        self.vertical_splitter.setCollapsible(1, True)
 
         self.vertical_splitter.setStretchFactor(
             0, 1
@@ -301,12 +371,13 @@ class MainWindow(QMainWindow):
     def create_side_panel(self):
 
         side_panel = QWidget()
+        self.side_panel = side_panel
 
         side_panel.setObjectName("sidePanel")
 
         side_panel.setMinimumWidth(280)
 
-        side_panel.setMaximumWidth(440)
+        side_panel.setMaximumWidth(720)
 
         layout = QVBoxLayout(side_panel)
 
@@ -491,8 +562,8 @@ class MainWindow(QMainWindow):
         )
 
         # Engine events
-        self.analysis_panel.best_move_changed.connect(
-            self.board.set_best_move
+        self.analysis_panel.engine_move_changed.connect(
+            self.board.set_engine_move
         )
 
         self.analysis_panel.evaluation_changed.connect(
@@ -501,6 +572,10 @@ class MainWindow(QMainWindow):
 
         self.analysis_panel.static_evaluation_changed.connect(
             self.evaluation_chart.record_score
+        )
+
+        self.analysis_panel.engine_evaluation_changed.connect(
+            self.evaluation_chart.record_engine_score
         )
 
         self.tabs.currentChanged.connect(
@@ -518,46 +593,23 @@ class MainWindow(QMainWindow):
             self.analysis_panel.position_changed()
 
     def toggle_chart(self):
-
-        visible = self.evaluation_chart.isVisible()
-
-        self.evaluation_chart.setVisible(
-            not visible
-        )
-
-        self.chart_toggle.setText(
-            "Show" if visible else "Hide"
-        )
-
-        if visible:
-
-            self.vertical_splitter.setSizes([
-                max(
-                    1,
-                    self.vertical_splitter.height() - 30
-                ),
-                30
-            ])
-
-        else:
-
-            self.vertical_splitter.setSizes([
-                720, 140
-            ])
+        self.workspace.toggle("chart")
 
     def create_shortcuts(self):
 
-        self.undo_button.setShortcut("Ctrl+Z")
+        # Window-level shortcuts remain available with hidden panels.
 
-        self.redo_button.setShortcut(
-            "Ctrl+Shift+Z"
-        )
 
-        self.save_button.setShortcut("Ctrl+S")
 
-        self.load_button.setShortcut("Ctrl+O")
+
+
+
 
         shortcuts = [
+            ("Ctrl+Z", self.previous_move),
+            ("Ctrl+Shift+Z", self.next_move),
+            ("Ctrl+S", self.save_game),
+            ("Ctrl+O", self.load_game),
             ("Left", self.previous_move),
             ("Right", self.next_move),
             ("Home", self.go_to_start),
@@ -812,7 +864,7 @@ class MainWindow(QMainWindow):
                 "Load error",
                 str(error)
             )
-            
+
     def closeEvent(self, event):
         if self.shutdown_complete:
             event.accept()
@@ -824,7 +876,10 @@ class MainWindow(QMainWindow):
             return
 
         self.closing = True
-        self.exit_button.setText("Closing...")
+        self.workspace.save()
+        self.exit_button.setToolTip("Closing engine sessions...")
+        self.animate_exit()
+        self.exit_timer.start()
         self.exit_button.setEnabled(False)
         self.centralWidget().setEnabled(False)
         self.analysis_panel.begin_shutdown()
@@ -834,6 +889,7 @@ class MainWindow(QMainWindow):
     def check_shutdown(self):
         if self.analysis_panel.is_shutdown_complete():
             self.shutdown_complete = True
+            self.exit_timer.stop()
             self.close()
             return
 

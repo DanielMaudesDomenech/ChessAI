@@ -116,16 +116,32 @@ class Theme:
         }}
 
         QTabWidget::pane {{
+            background: {BACKGROUND};
             border: none;
+            margin: 0px;
+            padding: 0px;
+        }}
+
+        QTabBar {{
+            background: transparent;
+            border: none;
+            qproperty-drawBase: false;
         }}
 
         QTabBar::tab {{
+            background: transparent;
             color: {SECONDARY_TEXT};
-            padding: 6px 16px;
+            border: none;
             border-bottom: 2px solid transparent;
+            padding: 8px 16px;
+        }}
+
+        QTabBar::tab:hover {{
+            color: {TEXT};
         }}
 
         QTabBar::tab:selected {{
+            background: transparent;
             color: {ACCENT};
             border-bottom: 2px solid {ACCENT};
         }}

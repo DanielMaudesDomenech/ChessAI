@@ -18,6 +18,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from engine.evaluation import MATE_SCORE
+from engine.engine_manager import EngineManager
 from gui.theme import Theme
 
 
@@ -32,6 +33,11 @@ class EvaluationChart(QWidget):
         self.controller = controller
 
         self.evaluations = {}
+        self.engine_evaluations = {}
+        self.series = {"static": ("Static", Theme.SECONDARY_TEXT)}
+        self.series.update({info.engine_id: (info.name, info.color)
+                            for info in EngineManager.get_engines()})
+        self.visible_series = set(self.series)
 
         self.setMinimumHeight(90)
 
@@ -67,13 +73,27 @@ class EvaluationChart(QWidget):
 
         self.update()
 
+    def record_engine_score(self, engine_id, score):
+        if score is not None and engine_id in self.series:
+            self.engine_evaluations.setdefault(engine_id, {})[self.position_key()] = score
+            self.update()
+
+    def set_series_visible(self, engine_id, visible):
+        if visible:
+            self.visible_series.add(engine_id)
+        else:
+            self.visible_series.discard(engine_id)
+        self.update()
+
     def clear(self):
 
         self.evaluations.clear()
+        self.engine_evaluations.clear()
 
         self.update()
 
-    def get_scores(self):
+    def get_scores(self, engine_id="static"):
+        values = self.evaluations if engine_id == "static" else self.engine_evaluations.get(engine_id, {})
 
         root, current_moves = (
             self.position_key()
@@ -98,7 +118,7 @@ class EvaluationChart(QWidget):
             )
 
             scores.append(
-                self.evaluations.get(key)
+                values.get(key)
             )
 
         return scores
@@ -140,10 +160,13 @@ class EvaluationChart(QWidget):
         rect = self.graph_rect()
 
         scores = self.get_scores()
+        curves = {key: self.get_scores(key) for key in self.series
+                  if key in self.visible_series}
 
         known_scores = [
             self.display_score(score)
-            for score in scores
+            for values in curves.values()
+            for score in values
             if score is not None
         ]
 
@@ -219,65 +242,26 @@ class EvaluationChart(QWidget):
                 f"{score:g}"
             )
 
-        # Evaluation line
-        pen = QPen(
-            QColor(Theme.ALPHA_BETA)
-        )
-
-        pen.setWidthF(1.5)
-
-        painter.setPen(pen)
-
-        previous = None
-
-        for ply, score in enumerate(scores):
-
-            if score is None:
-
-                previous = None
-
-                continue
-
-            point = QPointF(
-                get_x(ply),
-                get_y(
-                    self.display_score(score)
-                )
-            )
-
-            if previous is not None:
-
-                painter.drawLine(
-                    previous,
-                    point
-                )
-
-            previous = point
-
-        # Points
-        painter.setPen(
-            Qt.PenStyle.NoPen
-        )
-
-        painter.setBrush(
-            QColor(Theme.ALPHA_BETA)
-        )
-
-        for ply, score in enumerate(scores):
-
-            if score is None:
-                continue
-
-            point = QPointF(
-                get_x(ply),
-                get_y(
-                    self.display_score(score)
-                )
-            )
-
-            painter.drawEllipse(
-                point, 2.0, 2.0
-            )
+        # Independent curves; missing positions are not interpolated.
+        for engine_id, values in curves.items():
+            color = QColor(self.series[engine_id][1])
+            pen = QPen(color)
+            pen.setWidthF(1.7)
+            if engine_id == "static":
+                pen.setStyle(Qt.PenStyle.DashLine)
+            previous = None
+            for ply, score in enumerate(values):
+                if score is None:
+                    previous = None
+                    continue
+                point = QPointF(get_x(ply), get_y(self.display_score(score)))
+                painter.setPen(pen)
+                if previous is not None:
+                    painter.drawLine(previous, point)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(color)
+                painter.drawEllipse(point, 2.2, 2.2)
+                previous = point
 
         # Current position marker
         current = (

@@ -21,15 +21,89 @@ class UCIAdapter(EngineInterface):
     ):
 
         self._info = info
-
         self.executable = executable
-
         self.options = options or {}
+
+        self.engine = None
+        self.persistent = False
 
     @property
     def info(self):
 
         return self._info
+
+    @property
+    def is_open(self):
+
+        return self.engine is not None
+
+    def open(self):
+
+        if self.is_open:
+            return
+
+        command = [self.executable]
+
+        options = self.options.copy()
+
+        if self.info.engine_id == "lc0":
+
+            weights = options.pop(
+                "WeightsFile", None
+            )
+
+            backend = options.pop(
+                "Backend", "cuda-fp16"
+            )
+
+            if weights is not None:
+
+                command.append(
+                    f"--weights={weights}"
+                )
+
+            command.extend([
+                f"--backend={backend}",
+                "--preload"
+            ])
+
+        try:
+
+            self.engine = (
+                chess.engine.SimpleEngine.popen_uci(
+                    command,
+                    timeout=15.0
+                )
+            )
+
+            if options:
+
+                self.engine.configure(options)
+
+            self.engine.ping()
+
+        except Exception:
+
+            self.close()
+
+            raise
+
+    def close(self):
+
+        if self.engine is None:
+            return
+
+        engine = self.engine
+
+        self.engine = None
+
+        try:
+
+            engine.quit()
+
+        except Exception:
+
+            engine.close()
 
     def convert_score(self, score):
 
@@ -50,14 +124,15 @@ class UCIAdapter(EngineInterface):
 
             distance = max(
                 1,
-                2 * abs(mate) - (1 if mate > 0 else 0)
+                2 * abs(mate)
+                - (1 if mate > 0 else 0)
             )
 
-            return (
-                MATE_SCORE - distance
-                if mate > 0
-                else -MATE_SCORE + distance
-            )
+            if mate > 0:
+
+                return MATE_SCORE - distance
+
+            return -MATE_SCORE + distance
 
         return score.score()
 
@@ -127,7 +202,8 @@ class UCIAdapter(EngineInterface):
             engine_id=self.info.engine_id,
             move=move,
             score=score,
-            elapsed_time=(
+            elapsed_time=data.get(
+                "time",
                 perf_counter() - start_time
             ),
             depth=data.get("depth"),
@@ -152,8 +228,6 @@ class UCIAdapter(EngineInterface):
         cancel_event=None,
         on_iteration=None
     ):
-
-        start_time = perf_counter()
 
         board = board.copy()
 
@@ -196,26 +270,17 @@ class UCIAdapter(EngineInterface):
                 time_limit=time_limit
             )
 
-        engine = None
+        was_open = self.is_open
 
         latest = {}
-
-        best_move = None
 
         reason = "completed"
 
         try:
 
-            engine = chess.engine.SimpleEngine.popen_uci(
-                self.executable,
-                timeout=5.0
-            )
+            self.open()
 
-            if self.options:
-
-                engine.configure(
-                    self.options
-                )
+            start_time = perf_counter()
 
             limit = chess.engine.Limit(
                 time=time_limit,
@@ -224,24 +289,55 @@ class UCIAdapter(EngineInterface):
 
             last_update = 0.0
 
-            with engine.analysis(
+            deadline = (
+                start_time + time_limit + 5.0
+                if time_limit is not None
+                else None
+            )
+
+            with self.engine.analysis(
                 board,
                 limit,
                 info=chess.engine.INFO_ALL
             ) as analysis:
 
+                stop_requested = None
+
                 while True:
 
-                    if (
+                    now = perf_counter()
+
+                    cancelled = (
                         cancel_event is not None
                         and cancel_event.is_set()
-                    ):
+                    )
 
-                        reason = "cancelled"
+                    timed_out = (
+                        deadline is not None
+                        and now >= deadline
+                    )
+
+                    if (
+                        cancelled or timed_out
+                    ) and stop_requested is None:
+
+                        reason = (
+                            "cancelled"
+                            if cancelled
+                            else "timeout"
+                        )
 
                         analysis.stop()
 
-                        break
+                        stop_requested = now
+
+                    if stop_requested is not None:
+
+                        if now - stop_requested > 3.0:
+
+                            raise TimeoutError(
+                                "Engine did not stop"
+                            )
 
                     if analysis.would_block():
 
@@ -257,12 +353,11 @@ class UCIAdapter(EngineInterface):
 
                     latest.update(data)
 
-                    now = perf_counter()
-
                     if (
                         on_iteration is not None
                         and "pv" in data
                         and now - last_update >= 0.1
+                        and stop_requested is None
                     ):
 
                         last_update = now
@@ -279,8 +374,6 @@ class UCIAdapter(EngineInterface):
 
                 best = analysis.wait()
 
-                best_move = best.move
-
                 latest.update(
                     analysis.info
                 )
@@ -291,21 +384,20 @@ class UCIAdapter(EngineInterface):
                 start_time,
                 reason,
                 time_limit,
-                best_move
+                best.move
             )
+
+        except Exception:
+
+            self.close()
+
+            raise
 
         finally:
 
-            if engine is not None:
+            if (
+                not self.persistent
+                and not was_open
+            ):
 
-                try:
-
-                    engine.quit()
-
-                except (
-                    chess.engine.EngineError,
-                    TimeoutError,
-                    OSError
-                ):
-
-                    engine.close()
+                self.close()

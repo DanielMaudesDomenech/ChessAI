@@ -224,8 +224,9 @@ class EngineManager:
         elif engine_id == "lc0":
 
             options = {
-                "WeightsFile": cls.find_weights()
-            }
+                "WeightsFile": cls.find_weights(),
+                "Backend": "cuda-fp16"
+         }
 
         return UCIAdapter(
             info=cls.get_info(engine_id),

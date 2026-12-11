@@ -4,11 +4,15 @@ import math
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QPolygonF
 from pathlib import Path
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QPixmap, QIcon
 
 from PySide6.QtWidgets import (
     QWidget,
-    QInputDialog,
+    QDialog,
+    QHBoxLayout,
+    QVBoxLayout,
+    QLabel,
+    QPushButton,
     QMessageBox,
     QSizePolicy
 )
@@ -33,6 +37,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 from game.game_controller import GameController
 from gui.theme import Theme
+from engine.engine_manager import EngineManager
 
 
 class ChessBoard(QWidget):
@@ -55,6 +60,8 @@ class ChessBoard(QWidget):
         self.selected_square = None
         self.legal_moves = []
         self.best_move = None
+        self.engine_moves = {}
+        self.show_engine_arrows = True
 
         # Estado del arrastre
         self.dragging = False
@@ -623,26 +630,40 @@ class ChessBoard(QWidget):
 
     # Solicitar la pieza de promoción
     def choose_promotion(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Pawn promotion")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Choose a piece"))
+        row = QHBoxLayout()
+        layout.addLayout(row)
+        color = "w" if self.board.turn else "b"
+        self.update_piece_cache()
+        choice = None
 
-        options = {
-            "Queen": chess.QUEEN,
-            "Rook": chess.ROOK,
-            "Bishop": chess.BISHOP,
-            "Knight": chess.KNIGHT
-        }
+        def select(piece):
+            nonlocal choice
+            choice = piece
+            dialog.accept()
 
-        choice, accepted = QInputDialog.getItem(
-            self,
-            "Pawn Promotion",
-            "Choose a piece:",
-            list(options.keys()),
-            0,
-            False
-        )
-
-        if accepted:
-            return options[choice]
-
+        for name, letter, piece in (
+            ("Queen", "Q", chess.QUEEN),
+            ("Rook", "R", chess.ROOK),
+            ("Bishop", "B", chess.BISHOP),
+            ("Knight", "N", chess.KNIGHT),
+        ):
+            button = QPushButton(f"{name} ({letter})", dialog)
+            button.setIcon(QIcon(self.piece_pixmaps[color + letter]))
+            button.setIconSize(QSize(48, 48))
+            button.setMinimumHeight(64)
+            button.setShortcut(letter)
+            button.setAutoDefault(False)
+            button.clicked.connect(lambda checked=False, p=piece: select(p))
+            row.addWidget(button)
+        cancel = QPushButton("Cancel", dialog)
+        cancel.clicked.connect(dialog.reject)
+        layout.addWidget(cancel)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            return choice
         return None
 
     # Gestionar un intento de movimiento
@@ -722,6 +743,7 @@ class ChessBoard(QWidget):
         self.selected_square = None
         self.legal_moves = []
         self.best_move = None
+        self.engine_moves.clear()
 
         self.clear_drag()
 
@@ -769,89 +791,78 @@ class ChessBoard(QWidget):
 
         self.update()
 
+    def set_engine_move(self, engine_id, move):
+        if move is None or move not in self.board.legal_moves:
+            self.engine_moves.pop(engine_id, None)
+        else:
+            self.engine_moves[engine_id] = move
+
+        self.update()
+
     def draw_best_move(self, painter):
-
-        if self.best_move is None:
+        if not self.show_engine_arrows:
             return
+        groups = {}
 
-        painter.save()
+        for engine_id, move in sorted(self.engine_moves.items()):
+            if move in self.board.legal_moves:
+                key = (move.from_square, move.to_square)
+                groups.setdefault(key, []).append(engine_id)
 
-        start = self.square_rect(
-            self.best_move.from_square
-        ).center()
+        if not groups and self.best_move is not None and self.best_move in self.board.legal_moves:
+            self.draw_engine_arrow(
+                painter, self.best_move.from_square, self.best_move.to_square,
+                Theme.ACCENT, 0, 1
+            )
 
-        end = self.square_rect(
-            self.best_move.to_square
-        ).center()
+        for (from_square, to_square), engines in groups.items():
+            count = len(engines)
 
+            for index, engine_id in enumerate(engines):
+                color = EngineManager.get_info(engine_id).color
+                offset = (index - (count - 1) / 2) * 0.22
+                self.draw_engine_arrow(
+                    painter, from_square, to_square, color, offset, count
+                )
+
+    def draw_engine_arrow(
+        self, painter, from_square, to_square, color, offset, count
+    ):
+        start = self.square_rect(from_square).center()
+        end = self.square_rect(to_square).center()
         dx = end.x() - start.x()
         dy = end.y() - start.y()
-
         distance = math.hypot(dx, dy)
 
         if distance == 0:
-
-            painter.restore()
             return
 
-        ux = dx / distance
-        uy = dy / distance
-
+        ux, uy = dx / distance, dy / distance
         size = self.square_size
+        shift = QPointF(-uy * offset * size, ux * offset * size)
+        start += shift
+        end += shift
 
-        arrow_width = size * 0.13
-        head_length = size * 0.30
-        head_width = size * 0.22
+        arrow_width = size * (0.13 if count == 1 else 0.085)
+        head_length = size * (0.30 if count == 1 else 0.24)
+        head_width = size * (0.22 if count == 1 else 0.10)
+        color = QColor(color)
+        color.setAlpha(220)
 
-        color = QColor(Theme.ACCENT)
-        color.setAlpha(190)
+        origin = start + QPointF(ux * size * 0.12, uy * size * 0.12)
+        base = end - QPointF(ux * head_length, uy * head_length)
+        perpendicular = QPointF(-uy * head_width, ux * head_width)
 
-        # Acortar el origen de la flecha
-        origin = QPointF(
-            start.x() + ux * size * 0.12,
-            start.y() + uy * size * 0.12
-        )
-
-        # Base de la punta
-        base = QPointF(
-            end.x() - ux * head_length,
-            end.y() - uy * head_length
-        )
-
-        # Dibujar el cuerpo
+        painter.save()
         pen = QPen(color)
-
         pen.setWidthF(arrow_width)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-
         painter.setPen(pen)
-
         painter.drawLine(origin, base)
-
-        # Dibujar la punta triangular
-        left = QPointF(
-            base.x() - uy * head_width,
-            base.y() + ux * head_width
-        )
-
-        right = QPointF(
-            base.x() + uy * head_width,
-            base.y() - ux * head_width
-        )
-
-        arrow_head = QPolygonF([
-            end,
-            left,
-            right
-        ])
-
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(color))
-
-        painter.drawPolygon(arrow_head)
-
+        painter.drawPolygon(QPolygonF([end, base + perpendicular, base - perpendicular]))
         painter.restore()
-
 
     def update_piece_cache(self):
 

@@ -1,6 +1,6 @@
 import chess
 
-from PySide6.QtCore import Signal, QTimer
+from PySide6.QtCore import Signal, QTimer, QSettings
 
 from PySide6.QtWidgets import (
     QWidget,
@@ -139,6 +139,15 @@ class AnalysisPanel(QWidget):
             "font-weight: bold;"
         )
 
+        self.settings = QSettings("ChessAI", "ChessAI")
+        self.reference_selector = QComboBox()
+        self.reference_selector.setToolTip("Engine controlling the advantage bar")
+        self.reference_selector.addItem("Auto", "auto")
+        self.reference_selector.addItem("Static", "static")
+        for info in EngineManager.get_engines():
+            self.reference_selector.addItem(info.name, info.engine_id)
+        saved = self.settings.value("analysis/reference", "auto", type=str)
+        self.reference_selector.setCurrentIndex(max(0, self.reference_selector.findData(saved)))
         self.reference_label = QLabel("Instant")
 
         self.reference_label.setStyleSheet(
@@ -168,6 +177,11 @@ class AnalysisPanel(QWidget):
         )
 
         layout.addLayout(summary)
+        reference_row = QHBoxLayout()
+        reference_row.addWidget(QLabel("Reference"))
+        reference_row.addWidget(self.reference_selector, 1)
+        layout.addLayout(reference_row)
+        self.reference_selector.currentIndexChanged.connect(self.reference_changed)
 
         # Engine results
         self.scroll_area = QScrollArea()
@@ -439,56 +453,32 @@ class AnalysisPanel(QWidget):
         return self.static_score
 
     def update_reference(self):
-
         score = self.static_score
-
         move = None
-
         reference = "Instant"
-
         color = Theme.SECONDARY_TEXT
-
         selected = self.selected_engines()
-
-        if selected:
-
-            engine_id = selected[0]
-
-            result = self.results.get(
-                engine_id
-            )
-
+        engine_id = self.reference_selector.currentData()
+        if engine_id == "auto":
+            engine_id = selected[0] if selected else "static"
+        if engine_id in selected:
+            result = self.results.get(engine_id)
             if result is not None:
-
-                info = EngineManager.get_info(
-                    engine_id
-                )
-
+                info = EngineManager.get_info(engine_id)
                 if result.score is not None:
-
                     score = result.score
-
                     reference = info.name
                     color = info.color
-
                 move = result.move
-
-        self.evaluation_label.setText(
-            EngineResultRow.format_score(score)
-        )
-
-        self.reference_label.setText(
-            reference
-        )
-
-        self.reference_label.setStyleSheet(
-            f"color: {color};"
-            "font-size: 10px;"
-        )
-
+        self.evaluation_label.setText(EngineResultRow.format_score(score))
+        self.reference_label.setText(reference)
+        self.reference_label.setStyleSheet(f"color: {color}; font-size: 10px;")
         self.evaluation_changed.emit(score)
-
         self.best_move_changed.emit(move)
+
+    def reference_changed(self, index):
+        self.settings.setValue("analysis/reference", self.reference_selector.currentData())
+        self.update_reference()
 
     def update_buttons(self):
 
@@ -1008,6 +998,7 @@ class AnalysisPanel(QWidget):
         self.analyze_button.setEnabled(False)
         self.engine_selector.setEnabled(False)
         self.time_selector.setEnabled(False)
+        self.reference_selector.setEnabled(False)
         self.status_label.setText("Closing...")
 
         for session in list(self.sessions.values()):
