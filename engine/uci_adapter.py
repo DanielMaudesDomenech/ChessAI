@@ -1,5 +1,7 @@
 from time import perf_counter, sleep
 
+import os
+import sys
 import chess
 import chess.engine
 
@@ -67,12 +69,24 @@ class UCIAdapter(EngineInterface):
                 "--preload"
             ])
 
+        env = os.environ.copy()
+
+        if getattr(sys, "frozen", False):
+
+            original_path = env.get("LD_LIBRARY_PATH_ORIG")
+
+            if original_path is not None:
+                env["LD_LIBRARY_PATH"] = original_path
+            else:
+                env.pop("LD_LIBRARY_PATH", None)
+
         try:
 
             self.engine = (
                 chess.engine.SimpleEngine.popen_uci(
                     command,
-                    timeout=15.0
+                    timeout=15.0,
+                    env=env
                 )
             )
 
