@@ -108,26 +108,41 @@ class EngineManager:
     @classmethod
     def find_weights(cls):
 
-        directory = (
-            cls.ENGINES_DIR / "lc0"
+        custom_weights = os.environ.get(
+            "CHESSAI_LC0_WEIGHTS"
         )
 
-        if not directory.exists():
-            return None
+        if custom_weights:
+            path = Path(custom_weights).expanduser()
 
-        for pattern in [
-            "*.pb.gz",
-            "*.pb",
-            "*.nn"
-        ]:
+            if path.is_file():
+                return str(path.resolve())
 
-            files = sorted(
-                directory.glob(pattern)
-            )
+        directories = [
+            cls.ENGINES_DIR / "lc0",
+            Path.home() / ".local/share/chessai/engines/lc0",
+            Path("/usr/share/lc0"),
+            Path("/usr/local/share/lc0")
+        ]
 
-            if files:
+        for directory in directories:
 
-                return str(files[0])
+            if not directory.is_dir():
+                continue
+
+            for pattern in [
+                "*.pb.gz",
+                "*.pb",
+                "*.nn"
+            ]:
+
+                files = sorted(
+                    path for path in directory.glob(pattern)
+                    if path.is_file()
+                )
+
+                if files:
+                    return str(files[0].resolve())
 
         return None
 

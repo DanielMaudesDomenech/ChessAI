@@ -23,3 +23,11 @@ models/
 
 # Trained neural networks
 /models/
+
+# Build artifacts
+/build/
+/dist/
+
+# Temporary games
+/game.pgn
+/test_game.pgn
